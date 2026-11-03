@@ -377,7 +377,7 @@ def visualiza_distribuicao_dados_separado(
     print(f"  Amplitude máxima de ρ̃ : {amplitudes_carga_ordenadas[-1]:.4e}")
     print(f"  Amplitude mediana de ρ̃ : {amplitudes_carga_ordenadas[len(amplitudes_carga_ordenadas)//2]:.4e}")
 
-    print(f"\n=== DISTRIBUIÇÃO DOS POTENCIAIS POR AMPLITUDE ===")
+    print(f"\n=== DISTRIBUIÇÃO DOS POTENCIAIS ELÉTRICOS POR AMPLITUDE ===")
     print(f"  Amplitude mínima de φ̃ : {amplitudes_pot_ordenadas[0]:.4e}")
     print(f"  Amplitude máxima de φ̃ : {amplitudes_pot_ordenadas[-1]:.4e}")
     print(f"  Amplitude mediana de φ̃ : {amplitudes_pot_ordenadas[len(amplitudes_pot_ordenadas)//2]:.4e}")
@@ -463,9 +463,9 @@ def cria_modelo_mlp_node(input_dim: int, output_dim: int, parameters: Dict[str, 
     )
 
     print("\n=== MODELO MLP CRIADO ===")
-    print(f"  Dimensão entrada: {input_dim} (pontos de colocação")
+    print(f"  Dimensão entrada: {input_dim} (pontos de colocação)")
     print(f"  Camadas ocultas: {hidden_dims}")
-    print(f"  Dimensão saída: {output_dim} (pontos de colocação")
+    print(f"  Dimensão saída: {output_dim} (pontos de colocação)")
     print(f"  Parâmetros treináveis: {sum(p.numel() for p in model.parameters() if p.requires_grad)}")
     print(f"  Função de ativação: {activation.capitalize()}")
 
