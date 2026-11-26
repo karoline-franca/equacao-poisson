@@ -6,10 +6,6 @@ distribuicoes_carga:
   type: pandas.ParquetDataset
   filepath: data/02_intermediate/${runtime_params:data_version,default_v1}/distribuicoes_carga.parquet
 
-parametros_eletrostatico:
-  type: pandas.ParquetDataset
-  filepath: data/02_intermediate/${runtime_params:data_version,default_v1}/parametros_eletrostatico.parquet
-
 solucao_espectral:
   type: pickle.PickleDataset
   filepath: data/03_primary/${runtime_params:data_version,default_v1}/solucao_espectral.pkl
@@ -17,19 +13,6 @@ solucao_espectral:
 base_eletrostatica:
   type: pandas.ParquetDataset
   filepath: data/04_feature/${runtime_params:data_version,default_v1}/base_poisson.parquet
-  load_args:
-    columns:
-      - carga_id
-      - x_col
-      - y_col
-      - x
-      - y
-      - densidade_carga
-      - potencial
-      - amplitude
-      - largura
-      - centro_x
-      - centro_y
 
 metadata_simulacao:
   type: json.JSONDataset
@@ -87,7 +70,7 @@ history_mlp:
 
 metricas_mlp:
   type: json.JSONDataset
-  filepath: data/08_reporting/${runtime_params:data_version,default_v1}/metricas_mlp.json
+  filepath: data/08_reporting/${runtime_params:exp_name,default_exp}/${runtime_params:data_version,default_v1}/metricas_mlp.json
 
 input_dim:
   type: MemoryDataset
@@ -115,15 +98,3 @@ params_val:
 
 params_test:
   type: MemoryDataset
-
-# base_interpolada_pontual:
-#   type: pandas.ParquetDataset
-#   filepath: data/08_reporting/${runtime_params:exp_name,default_exp}/${runtime_params:data_version,default_v1}/base_interpolada_pontual.parquet
-
-# base_interpolada_entre_trajetorias:
-#   type: pandas.ParquetDataset
-#   filepath: data/08_reporting/${runtime_params:exp_name,default_exp}/${runtime_params:data_version,default_v1}/base_interpolada_entre_trajetorias.parquet
-
-# base_interpolada_trajetorias:
-#   type: pandas.ParquetDataset
-#   filepath: data/08_reporting/${runtime_params:exp_name,default_exp}/${runtime_params:data_version,default_v1}/base_interpolada_trajetorias.parquet

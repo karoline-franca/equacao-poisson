@@ -1013,7 +1013,6 @@ def cria_grafico_previsoes_espaco_fases(
 
         botoes.append(dict(
             label=f"ρ̃(x,y) {i_carga} - Parâmetros: A={_param(i_carga, 'amplitude'):.2e}, "
-                  f"σ={_param(i_carga, 'largura'):.2f}, "
                   f"c=({_param(i_carga, 'centro_x'):.2f}, "
                   f"{_param(i_carga, 'centro_y'):.2f})",
             method="update",

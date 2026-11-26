@@ -37,10 +37,10 @@ def create_pipeline(**kwargs) -> Pipeline:
 
         node(
             func=cria_visualizacoes_node,
-            inputs=["solucao_espectral"],
+            inputs=["solucao_espectral", "parameters"],
             outputs=None,
             name="node_cria_visualizacoes",
-            tags=["visualization", "plotly"]
+            tags=["visualization", "plotly"],
         ),
 
     ])

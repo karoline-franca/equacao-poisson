@@ -1,34 +1,36 @@
 simulation:
-  n_cargas: 10000
-
-intervals:
-  # o fator ε₀ não é mais necessário: a equação foi adimensionalizada
-  # (∇²φ̃ = -ρ̃) e a escala física está absorvida em φ̃ = φ/φ₀.
-  # parametro_eps0: 8.8541878128e-12
+  n_cargas: 1000
 
 densidade_carga:
-  tipo: gaussiana
+  tipo: gaussiana_anisotropica
   parametros:
-    # amplitude adimensional (valores puros, sem unidade física)
-    amplitude_min: 1.0
-    amplitude_max: 3.0
-    # largura em unidades de comprimento adimensional (L/L₀, com L₀ = 1)
-    largura_min:     2.0
-    largura_max:     5.0
+    amplitude_min: -3.0
+    amplitude_max:  3.0
 
-    # centros adimensionais (x/L₀, y/L₀), com L₀ = 1
-    centro_x_min:   -6.0
-    centro_x_max:    6.0
-    centro_y_min:   -6.0
-    centro_y_max:    6.0
+    sigma_x_min: 1.0
+    sigma_x_max: 5.0
+
+    aspect_ratio_min: 0.2
+    aspect_ratio_max: 5.0
+
+    theta_min: 0.0
+    theta_max: 3.14159265
+
+    centro_x_min: -10.0
+    centro_x_max:  10.0
+    centro_y_min: -10.0
+    centro_y_max:  10.0
+
+    n_componentes_min: 1
+    n_componentes_max: 4
 
 solver:
-  N: 20
+  N: 80
   dominio:
-    xmin: -10.0
-    xmax: 10.0
-    ymin: -10.0
-    ymax: 10.0
+    xmin: -80.0
+    xmax:  80.0
+    ymin: -80.0
+    ymax:  80.0
 
 seed: 42
 
@@ -36,6 +38,6 @@ mlp:
   hidden_dims: []                   # camadas ocultas
   activation: "relu"                # função de ativação
   batch_size: 32                    # tamanho do batch
-  epochs: 150                       # número de épocas
+  epochs: 400                       # número de épocas
   learning_rate: 0.001              # taxa de aprendizado
   weight_decay: 0.001               # regularização L2
