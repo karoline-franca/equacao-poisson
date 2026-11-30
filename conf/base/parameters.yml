@@ -1,43 +1,95 @@
 simulation:
-  n_cargas: 1000
+  n_cargas: 5000
 
 densidade_carga:
   tipo: gaussiana_anisotropica
+
   parametros:
+
+    # intensidade e sinal das cargas
     amplitude_min: -3.0
     amplitude_max:  3.0
 
-    sigma_x_min: 1.0
-    sigma_x_max: 5.0
+    # espalhamento espacial no eixo local x
+    sigma_x_min: 3.0
+    sigma_x_max: 10.0
 
-    aspect_ratio_min: 0.2
-    aspect_ratio_max: 5.0
+    # espalhamento espacial no eixo local y
+    sigma_y_min: 3.0
+    sigma_y_max: 20.0
 
+    # razão sigma_y / sigma_x
+    aspect_ratio_min: 0.25
+    aspect_ratio_max: 4.0
+
+    # orientação espacial em radianos
     theta_min: 0.0
     theta_max: 3.14159265
 
-    centro_x_min: -10.0
-    centro_x_max:  10.0
-    centro_y_min: -10.0
-    centro_y_max:  10.0
+    # posição dos centros das gaussianas
+    centro_x_min: -40.0
+    centro_x_max:  40.0
 
+    centro_y_min: -40.0
+    centro_y_max:  40.0
+
+    # número de componentes das configurações monopolares
     n_componentes_min: 1
     n_componentes_max: 4
 
+  # representatividade das configurações físicas
+  configuracoes:
+    monopolar_positiva: 0.20
+    monopolar_negativa: 0.20
+    dipolar: 0.20
+    multipolar_neutra: 0.10
+    sinais_mistos_nao_neutra: 0.25
+    carga_nula: 0.05
+
+  # critério de neutralidade analítica das componentes
+  neutralidade:
+    tolerancia_carga_relativa: 0.05
+
+  # distância entre os centros das componentes dipolares
+  geometria:
+    distancia_minima_dipolo: 6.0
+    distancia_maxima_dipolo: 40.0
+
 solver:
-  N: 80
+
+  N: 20
+
+  # malha de Chebyshev
   dominio:
     xmin: -80.0
     xmax:  80.0
+
     ymin: -80.0
     ymax:  80.0
+
+validacao_fisica:
+
+  tolerancias:
+
+    # resíduo relativo da equação de Poisson
+    residuo_poisson_relativo: 0.01
+
+    # erro absoluto das condições de contorno
+    erro_contorno_absoluto: 0.000001
 
 seed: 42
 
 mlp:
-  hidden_dims: []                   # camadas ocultas
-  activation: "relu"                # função de ativação
-  batch_size: 32                    # tamanho do batch
-  epochs: 400                       # número de épocas
-  learning_rate: 0.001              # taxa de aprendizado
-  weight_decay: 0.001               # regularização L2
+
+  hidden_dims: []
+  activation: "relu"
+
+  batch_size: 32
+  epochs: 400
+  learning_rate: 0.001
+  weight_decay: 0.0
+
+  loss: "weighted_mse"
+
+  patience: 40
+  min_delta: 0.0000001

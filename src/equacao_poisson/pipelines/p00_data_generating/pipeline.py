@@ -4,7 +4,7 @@ from .nodes import (
     le_distribuicao_carga_node,
     executa_simulacao_espectral_node,
     gera_base_consolidada_node,
-    cria_visualizacoes_node
+    cria_visualizacoes_node,
 )
 
 
@@ -16,7 +16,7 @@ def create_pipeline(**kwargs) -> Pipeline:
             inputs="parameters",
             outputs="distribuicoes_carga",
             name="node_le_distribuicao_carga",
-            tags=["generation", "charge_distribution"]
+            tags=["generation", "charge_distribution"],
         ),
 
         node(
@@ -24,7 +24,7 @@ def create_pipeline(**kwargs) -> Pipeline:
             inputs=["distribuicoes_carga", "parameters"],
             outputs=["solucao_espectral", "metadata_simulacao"],
             name="node_executa_simulacao_espectral",
-            tags=["simulation", "spectral"]
+            tags=["simulation", "spectral"],
         ),
 
         node(
@@ -32,12 +32,12 @@ def create_pipeline(**kwargs) -> Pipeline:
             inputs=["solucao_espectral", "distribuicoes_carga"],
             outputs="base_eletrostatica",
             name="node_gera_base_consolidada",
-            tags=["data", "database"]
+            tags=["data", "database"],
         ),
 
         node(
             func=cria_visualizacoes_node,
-            inputs=["solucao_espectral", "parameters"],
+            inputs=["solucao_espectral", "distribuicoes_carga", "parameters"],
             outputs=None,
             name="node_cria_visualizacoes",
             tags=["visualization", "plotly"],

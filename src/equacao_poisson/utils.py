@@ -2,6 +2,7 @@
 Utilitários para o pipeline da equação de Poisson 2D em eletrostática.
 """
 
+import json
 import numpy as np
 from typing import Dict
 import plotly.graph_objects as go
@@ -56,194 +57,634 @@ def viridis_deslocado(i_carga):
 
 
 def cria_grafico_2d(solucao):
-    """Cria o gráfico da distribuição dos dados da base consolidada."""
-    n_cargas = solucao['n_cargas']
-    N        = solucao['N']
-    x        = solucao['x']
-    y        = solucao['y']
+    """
+    Visualiza a densidade de carga e o potencial elétrico
+    obtidos pelo método espectral de Chebyshev.
+    """
 
-    rho_vmin = float(solucao['cargas'].min())
-    rho_vmax = float(solucao['cargas'].max())
-    phi_vmin = float(solucao['potencial'].min())
-    phi_vmax = float(solucao['potencial'].max())
+    n_cargas = solucao['n_cargas']
+    N = solucao['N']
+
+    x = np.asarray(solucao['x'])
+    y = np.asarray(solucao['y'])
+
+    cargas = np.asarray(solucao['cargas'])
+    potenciais = np.asarray(solucao['potencial'])
+
+    # ----------------------------------------------------------
+    # 1. Validação dos dados
+    # ----------------------------------------------------------
+
+    if n_cargas <= 0:
+        raise ValueError(
+            "Nenhuma distribuição disponível para visualização."
+        )
+
+    if cargas.shape != (n_cargas, N + 1, N + 1):
+        raise ValueError(
+            "Dimensão inválida das densidades de carga."
+        )
+
+    if potenciais.shape != cargas.shape:
+        raise ValueError(
+            "Dimensão inválida dos potenciais."
+        )
+
+    if not np.isfinite(cargas).all():
+        raise ValueError(
+            "Densidades contêm NaN ou infinito."
+        )
+
+    if not np.isfinite(potenciais).all():
+        raise ValueError(
+            "Potenciais contêm NaN ou infinito."
+        )
+
+    # ----------------------------------------------------------
+    # 2. Identificação das distribuições
+    # ----------------------------------------------------------
+
+    # Compatível com o nodes.py atual, mesmo quando
+    # os identificadores originais não são fornecidos.
+
+    carga_ids = solucao.get(
+        'carga_ids',
+        list(range(n_cargas))
+    )
+
+    configuracoes = solucao.get(
+        'configuracoes_fisicas',
+        ['Não informada'] * n_cargas
+    )
+
+    # ----------------------------------------------------------
+    # 3. Ordenação das coordenadas
+    # ----------------------------------------------------------
+
+    # Os pontos de Chebyshev são originalmente decrescentes.
+    # A ordenação é realizada apenas para visualização.
+
+    ix = np.argsort(x)
+    iy = np.argsort(y)
+
+    x = x[ix]
+    y = y[iy]
+
+    # ----------------------------------------------------------
+    # 4. Escalas globais simétricas
+    # ----------------------------------------------------------
+
+    eps = 1e-12
+
+    rho_lim = max(
+        float(np.abs(cargas).max()),
+        eps
+    )
+
+    phi_lim = max(
+        float(np.abs(potenciais).max()),
+        eps
+    )
+
+    # ----------------------------------------------------------
+    # 5. Criação dos subplots
+    # ----------------------------------------------------------
 
     fig = make_subplots(
-        rows=1, cols=2,
-        subplot_titles=("Densidade de Carga ρ̃(x,y)",
-                        "Potencial Elétrico φ̃(x,y)"),
+
+        rows=1,
+        cols=2,
+
+        subplot_titles=(
+            "Densidade de Carga ρ̃(x,y)",
+            "Potencial Elétrico φ̃(x,y)"
+        ),
+
         horizontal_spacing=0.20,
     )
 
-    for i_carga in range(n_cargas):
-        rho_plano = solucao['cargas'][i_carga, :, :]
-        phi_plano = solucao['potencial'][i_carga, :, :]
-        visivel   = (i_carga == 0)
+    limites_globais = []
+    limites_individuais = []
 
-        # ρ̃(x,y)
+    # ----------------------------------------------------------
+    # 6. Gráficos de densidade e potencial
+    # ----------------------------------------------------------
+
+    for i_carga in range(n_cargas):
+
+        rho_plano = cargas[i_carga][np.ix_(ix, iy)]
+        phi_plano = potenciais[i_carga][np.ix_(ix, iy)]
+
+        visivel = (i_carga == 0)
+
+        carga_id = carga_ids[i_carga]
+        configuracao = configuracoes[i_carga]
+
+        # Limites individuais simétricos.
+
+        rho_individual = max(
+            float(np.abs(rho_plano).max()),
+            eps
+        )
+
+        phi_individual = max(
+            float(np.abs(phi_plano).max()),
+            eps
+        )
+
+        limites_globais.extend([
+            rho_lim,
+            phi_lim
+        ])
+
+        limites_individuais.extend([
+            rho_individual,
+            phi_individual
+        ])
+
+        # ------------------------------------------------------
+        # Densidade de carga
+        # ------------------------------------------------------
+
         fig.add_trace(
+
             go.Contour(
-                x=x, y=y,
+
+                x=x,
+                y=y,
                 z=rho_plano.T,
-                colorscale="Viridis",
-                zmin=rho_vmin, zmax=rho_vmax,
-                contours=dict(coloring='heatmap', showlabels=True),
-                line=dict(width=0.5, color='rgba(255,255,255,0.4)'),
-                name=f"Densidade de Carga {i_carga} ρ̃(x,y)",
+
+                colorscale="RdBu_r",
+
+                zmin=-rho_lim,
+                zmax=rho_lim,
+                zauto=False,
+
+                contours=dict(
+                    coloring='heatmap',
+                    showlabels=False
+                ),
+
+                ncontours=20,
+
+                line=dict(
+                    width=0.5,
+                    color='rgba(80,80,80,0.35)'
+                ),
+
+                colorbar=dict(
+                    title="ρ̃(x,y)",
+                    x=-0.08,
+                    len=0.75,
+                    xanchor="right",
+                    tickformat=".2e",
+                    thickness=18,
+                ),
+
+                name=f"Densidade de carga {carga_id}",
+
                 showlegend=False,
-                showscale=False,
+                showscale=True,
                 visible=visivel,
-                opacity=0.85,
+
                 hovertemplate=(
-                    f"<b>ρ̃ (x,y) {i_carga}</b><br>"
+
+                    f"<b>Densidade de carga {carga_id}</b><br>"
+                    f"Configuração: {configuracao}<br>"
+
                     "x = %{x:.3f}<br>"
                     "y = %{y:.3f}<br>"
                     "ρ̃ = %{z:.3e}<br>"
+
                     "<extra></extra>"
                 ),
             ),
-            row=1, col=1,
+
+            row=1,
+            col=1,
         )
 
-        # φ̃(x,y)
+        # ------------------------------------------------------
+        # Potencial elétrico
+        # ------------------------------------------------------
+
         fig.add_trace(
+
             go.Contour(
-                x=x, y=y,
+
+                x=x,
+                y=y,
                 z=phi_plano.T,
-                colorscale="Viridis",
-                zmin=phi_vmin, zmax=phi_vmax,
-                contours=dict(coloring='heatmap', showlabels=True),
-                line=dict(width=0.5, color='rgba(255,255,255,0.4)'),
-                name=f"Potencial Elétrico {i_carga} φ̃(x,y)",
-                showlegend=False,
-                showscale=False,
-                visible=visivel,
-                opacity=0.85,
-                hovertemplate=(
-                    f"<b>ρ̃ (x,y) {i_carga}</b><br>"
-                    "x = %{x:.3f}<br>"
-                    "y = %{y:.3f}<br>"
-                    "φ̃ = %{z:.3e}<br>"
-                    "<extra></extra>"
-                ),
-            ),
-            row=1, col=2,
-        )
 
-    fig.add_trace(
-        go.Scatter(
-            x=[None], y=[None],
-            mode='markers',
-            marker=dict(
-                colorscale="Viridis",
-                cmin=rho_vmin, cmax=rho_vmax,
-                showscale=True,
-                colorbar=dict(
-                    title="ρ̃(x,y)",
-                    x=-0.10,
-                    len=0.55,
-                    xanchor="right",
-                ),
-            ),
-            showlegend=False,
-            hoverinfo='skip',
-            name='colorbar_rho',
-        ),
-        row=1, col=1,
-    )
+                colorscale="RdBu_r",
 
-    fig.add_trace(
-        go.Scatter(
-            x=[None], y=[None],
-            mode='markers',
-            marker=dict(
-                colorscale="Viridis",
-                cmin=phi_vmin, cmax=phi_vmax,
-                showscale=True,
+                zmin=-phi_lim,
+                zmax=phi_lim,
+                zauto=False,
+
+                contours=dict(
+                    coloring='heatmap',
+                    showlabels=False
+                ),
+
+                ncontours=20,
+
+                line=dict(
+                    width=0.5,
+                    color='rgba(80,80,80,0.35)'
+                ),
+
                 colorbar=dict(
                     title="φ̃(x,y)",
                     x=1.05,
-                    len=0.55,
+                    len=0.75,
                     xanchor="left",
+                    tickformat=".2e",
+                    thickness=18,
+                ),
+
+                name=f"Potencial elétrico {carga_id}",
+
+                showlegend=False,
+                showscale=True,
+                visible=visivel,
+
+                hovertemplate=(
+
+                    f"<b>Potencial elétrico {carga_id}</b><br>"
+                    f"Configuração: {configuracao}<br>"
+
+                    "x = %{x:.3f}<br>"
+                    "y = %{y:.3f}<br>"
+                    "φ̃ = %{z:.3e}<br>"
+
+                    "<extra></extra>"
                 ),
             ),
-            showlegend=False,
-            hoverinfo='skip',
-            name='colorbar_phi',
-        ),
-        row=1, col=2,
+
+            row=1,
+            col=2,
+        )
+
+    # ----------------------------------------------------------
+    # 7. Pontos de colocação de Chebyshev
+    # ----------------------------------------------------------
+
+    Xg, Yg = np.meshgrid(
+        x,
+        y,
+        indexing='ij'
     )
 
+    for coluna in (1, 2):
+
+        fig.add_trace(
+
+            go.Scatter(
+
+                x=Xg.ravel(),
+                y=Yg.ravel(),
+
+                mode='markers',
+
+                marker=dict(
+                    size=2,
+                    color='black',
+                    opacity=0.35,
+                ),
+
+                name='Malha de Chebyshev',
+
+                showlegend=False,
+                hoverinfo='skip',
+                visible=False,
+            ),
+
+            row=1,
+            col=coluna,
+        )
+
+    # ----------------------------------------------------------
+    # 8. Dropdown de seleção das distribuições
+    # ----------------------------------------------------------
+
     n_tracos_dados = 2 * n_cargas
-    botoes = []
+
+    botoes_cargas = []
+
     for i_carga in range(n_cargas):
-        visibilidade = [False] * n_tracos_dados + [True, True]
-        visibilidade[2 * i_carga]     = True
+
+        carga_id = carga_ids[i_carga]
+        configuracao = configuracoes[i_carga]
+
+        visibilidade = [False] * n_tracos_dados
+
+        visibilidade[2 * i_carga] = True
         visibilidade[2 * i_carga + 1] = True
 
-        botoes.append(dict(
-            label=f"ρ̃ (x,y) {i_carga}",
+        botoes_cargas.append(dict(
+
+            label=f"Carga {carga_id}",
+
             method="update",
+
             args=[
-                {"visible": visibilidade},
-                {"title.text":
-                    f"<span style='font-size:20px; font-weight:bold;'>"
-                    f"Gráficos de Densidade de Carga e Potencial Elétrico"
-                    f"</span><br><br>"
-                    f"<span style='font-size:18px; color:#555555;'>"
-                    f"Densidade de Carga ρ̃ (x,y) {i_carga} | Grau N = {N}</span>"}
+
+                {
+                    "visible": visibilidade
+                },
+
+                {
+                    "title.text": (
+                        "<b>Densidade de Carga e "
+                        "Potencial Elétrico</b><br>"
+
+                        f"Carga {carga_id} | "
+                        f"{configuracao} | "
+                        f"Grau N = {N}"
+                    )
+                },
+
+                list(range(n_tracos_dados)),
             ],
         ))
 
-    fig.update_layout(
-        title=dict(
-            text=f"<span style='font-size:20px; font-weight:bold;'>"
-                 f"Densidade de Carga e Potencial Elétrico"
-                 f"</span><br><br>"
-                 f"<span style='font-size:18px; color:#555555;'>"
-                 f"Densidade de Carga ρ̃ (x,y) 0 | Grau N = {N}</span>",
-            x=0.50, y=0.95, font=dict(size=20),
+    # ----------------------------------------------------------
+    # 9. Dropdown das escalas de cores
+    # ----------------------------------------------------------
+
+    botoes_escalas = [
+
+        dict(
+
+            label="Escala global",
+
+            method="restyle",
+
+            args=[
+
+                {
+                    "zmin": [
+                        -v for v in limites_globais
+                    ],
+
+                    "zmax": limites_globais,
+                },
+
+                list(range(n_tracos_dados)),
+            ],
         ),
-        updatemenus=[dict(
-            type="dropdown",
-            buttons=botoes,
-            direction="down",
-            x=1.05, y=1.00,
-            xanchor="left", yanchor="top",
-            showactive=True,
-            bgcolor="white", bordercolor="black",
-            font=dict(size=13),
-        )],
-        width=1700, height=800,
+
+        dict(
+
+            label="Escala individual",
+
+            method="restyle",
+
+            args=[
+
+                {
+                    "zmin": [
+                        -v for v in limites_individuais
+                    ],
+
+                    "zmax": limites_individuais,
+                },
+
+                list(range(n_tracos_dados)),
+            ],
+        ),
+    ]
+
+    # ----------------------------------------------------------
+    # 10. Controle da visualização da malha
+    # ----------------------------------------------------------
+
+    indices_malha = [
+        n_tracos_dados,
+        n_tracos_dados + 1
+    ]
+
+    botoes_malha = [
+
+        dict(
+            label="Ocultar malha",
+
+            method="restyle",
+
+            args=[
+                {"visible": False},
+                indices_malha
+            ],
+        ),
+
+        dict(
+            label="Exibir malha",
+
+            method="restyle",
+
+            args=[
+                {"visible": True},
+                indices_malha
+            ],
+        ),
+    ]
+
+    # ----------------------------------------------------------
+    # 11. Layout
+    # ----------------------------------------------------------
+
+    fig.update_layout(
+
+        title=dict(
+
+            text=(
+                "<b>Densidade de Carga e "
+                "Potencial Elétrico</b><br>"
+
+                f"Carga {carga_ids[0]} | "
+                f"{configuracoes[0]} | "
+                f"Grau N = {N}"
+            ),
+
+            x=0.50,
+            y=0.97,
+
+            font=dict(size=20),
+        ),
+
+        updatemenus=[
+
+            # Seleção da distribuição
+
+            dict(
+
+                type="dropdown",
+                buttons=botoes_cargas,
+
+                direction="down",
+
+                x=0.0,
+                y=1.17,
+
+                xanchor="left",
+                yanchor="top",
+
+                showactive=True,
+
+                bgcolor="white",
+                bordercolor="black",
+
+                font=dict(size=13),
+            ),
+
+            # Seleção da escala de cores
+
+            dict(
+
+                type="dropdown",
+                buttons=botoes_escalas,
+
+                direction="down",
+
+                x=0.40,
+                y=1.17,
+
+                xanchor="left",
+                yanchor="top",
+
+                showactive=True,
+
+                bgcolor="white",
+                bordercolor="black",
+
+                font=dict(size=13),
+            ),
+
+            # Visualização da malha
+
+            dict(
+
+                type="dropdown",
+                buttons=botoes_malha,
+
+                direction="down",
+
+                x=0.78,
+                y=1.17,
+
+                xanchor="left",
+                yanchor="top",
+
+                showactive=True,
+
+                bgcolor="white",
+                bordercolor="black",
+
+                font=dict(size=13),
+            ),
+        ],
+
+        width=1700,
+        height=800,
+
         hovermode='closest',
+
         plot_bgcolor='white',
-        margin=dict(t=170, r=250, b=60, l=140),
+        paper_bgcolor='white',
+
+        margin=dict(
+            t=190,
+            r=180,
+            b=60,
+            l=180,
+        ),
     )
 
+    # ----------------------------------------------------------
+    # 12. Eixos do gráfico de densidade
+    # ----------------------------------------------------------
+
     fig.update_xaxes(
-        title_text="x", showgrid=False, zeroline=False,
-        title_font=dict(size=16), tickfont=dict(size=16),
+
+        title_text="x",
+
+        showgrid=False,
+        zeroline=False,
+
+        title_font=dict(size=16),
+        tickfont=dict(size=14),
+
         range=[x.min(), x.max()],
-        row=1, col=1,
+
+        constrain="domain",
+
+        row=1,
+        col=1,
     )
+
     fig.update_yaxes(
-        title_text="y", showgrid=False, zeroline=False,
-        title_font=dict(size=16), tickfont=dict(size=16),
+
+        title_text="y",
+
+        showgrid=False,
+        zeroline=False,
+
+        title_font=dict(size=16),
+        tickfont=dict(size=14),
+
         range=[y.min(), y.max()],
-        scaleanchor="x", scaleratio=1,
-        row=1, col=1,
+
+        scaleanchor="x",
+        scaleratio=1,
+
+        constrain="domain",
+
+        row=1,
+        col=1,
     )
+
+    # ----------------------------------------------------------
+    # 13. Eixos do gráfico de potencial
+    # ----------------------------------------------------------
+
     fig.update_xaxes(
-        title_text="x", showgrid=False, zeroline=False,
-        title_font=dict(size=16), tickfont=dict(size=16),
+
+        title_text="x",
+
+        showgrid=False,
+        zeroline=False,
+
+        title_font=dict(size=16),
+        tickfont=dict(size=14),
+
         range=[x.min(), x.max()],
-        row=1, col=2,
+
+        constrain="domain",
+
+        row=1,
+        col=2,
     )
+
     fig.update_yaxes(
-        title_text="y", showgrid=False, zeroline=False,
-        title_font=dict(size=16), tickfont=dict(size=16),
+
+        title_text="y",
+
+        showgrid=False,
+        zeroline=False,
+
+        title_font=dict(size=16),
+        tickfont=dict(size=14),
+
         range=[y.min(), y.max()],
-        scaleanchor="x", scaleratio=1,
-        row=1, col=2,
+
+        scaleanchor="x2",
+        scaleratio=1,
+
+        constrain="domain",
+
+        row=1,
+        col=2,
     )
 
     return fig
@@ -271,30 +712,30 @@ def cria_grafico_distribuicao_max_rho(
     total   = n_train + n_val + n_test
 
     # escala de cores global (todas as cargas compartilham o mesmo range)
-    todas_amplitudes = list(amplitudes_carga.values())
-    amin = float(min(todas_amplitudes))
-    amax = float(max(todas_amplitudes))
-
-    def _coords_centro(carga_id):
-        if hasattr(parametros_carga, 'loc'):
-            if carga_id in parametros_carga.index:
-                row = parametros_carga.loc[carga_id]
-            elif 'carga_id' in parametros_carga.columns:
-                row = parametros_carga[parametros_carga['carga_id'] == carga_id].iloc[0]
-            else:
-                row = parametros_carga.iloc[int(carga_id)]
-            return float(row['centro_x']), float(row['centro_y'])
-        else:
-            return (float(parametros_carga['centro_x'][carga_id]),
-                    float(parametros_carga['centro_y'][carga_id]))
+    todas_amplitudes = np.abs(list(amplitudes_carga.values()))
+    amin = 0.0
+    amax = max(float(max(todas_amplitudes)), 1e-12)
 
     def _coords_lista(cargas):
         xs, ys, amps = [], [], []
-        for c in cargas:
-            xc, yc = _coords_centro(c)
-            xs.append(xc)
-            ys.append(yc)
-            amps.append(amplitudes_carga[c])
+        for carga_id in cargas:
+            if hasattr(parametros_carga, 'loc'):
+                if 'carga_id' in parametros_carga.columns:
+                    row = parametros_carga.loc[parametros_carga['carga_id'] == carga_id].iloc[0]
+                else:
+                    row = parametros_carga.loc[carga_id]
+            else:
+                row = {k: v[carga_id] for k, v in parametros_carga.items()}
+            if 'componentes' in row:
+                comps = row['componentes']
+                if isinstance(comps, str):
+                    comps = json.loads(comps)
+            else:
+                comps = [{'cx': row['centro_x'], 'cy': row['centro_y']}]
+            for c in comps:
+                xs.append(float(c['cx']))
+                ys.append(float(c['cy']))
+                amps.append(abs(float(amplitudes_carga[carga_id])))
         return xs, ys, amps
 
     fig = go.Figure()
@@ -307,7 +748,7 @@ def cria_grafico_distribuicao_max_rho(
             cmin=amin, cmax=amax,
             showscale=True,
             colorbar=dict(
-                title="ρ̃ (x,y) máximo",
+                title="max |ρ̃(x,y)|",
                 x=1.02,
                 len=0.55,
             ),
@@ -335,7 +776,7 @@ def cria_grafico_distribuicao_max_rho(
             "<b>Treino</b><br>"
             "centro_x = %{x:.3f}<br>"
             "centro_y = %{y:.3f}<br>"
-            "ρ̃ (x,y) máxima = %{marker.color:.3e}<br>"
+            "max |ρ̃(x,y)| = %{marker.color:.3e}<br>"
             "<extra></extra>"
         )
     ))
@@ -358,7 +799,7 @@ def cria_grafico_distribuicao_max_rho(
             "<b>Validação</b><br>"
             "centro_x = %{x:.3f}<br>"
             "centro_y = %{y:.3f}<br>"
-            "ρ̃ (x,y) máxima = %{marker.color:.3e}<br>"
+            "max |ρ̃(x,y)| = %{marker.color:.3e}<br>"
             "<extra></extra>"
         )
     ))
@@ -396,8 +837,8 @@ def cria_grafico_distribuicao_max_rho(
                  f"Teste: {n_test} ({n_test/total*100:.1f}%)</span>",
             x=0.5, y=0.95, font=dict(size=20)
         ),
-        xaxis_title="x (Centro da Gaussiana)",
-        yaxis_title="y (Centro da Gaussiana)",
+        xaxis_title="x (Centro da componente)",
+        yaxis_title="y (Centro da componente)",
         width=1200, height=900,
         legend=dict(
             title="Legenda",
@@ -449,30 +890,30 @@ def cria_grafico_distribuicao_max_phi(
     total   = n_train + n_val + n_test
 
     # escala de cores global (todas as cargas compartilham o mesmo range)
-    todas_amplitudes = list(amplitudes_potencial.values())
-    amin = float(min(todas_amplitudes))
-    amax = float(max(todas_amplitudes))
-
-    def _coords_centro(carga_id):
-        if hasattr(parametros_carga, 'loc'):
-            if carga_id in parametros_carga.index:
-                row = parametros_carga.loc[carga_id]
-            elif 'carga_id' in parametros_carga.columns:
-                row = parametros_carga[parametros_carga['carga_id'] == carga_id].iloc[0]
-            else:
-                row = parametros_carga.iloc[int(carga_id)]
-            return float(row['centro_x']), float(row['centro_y'])
-        else:
-            return (float(parametros_carga['centro_x'][carga_id]),
-                    float(parametros_carga['centro_y'][carga_id]))
+    todas_amplitudes = np.abs(list(amplitudes_potencial.values()))
+    amin = 0.0
+    amax = max(float(max(todas_amplitudes)), 1e-12)
 
     def _coords_lista(cargas):
         xs, ys, amps = [], [], []
-        for c in cargas:
-            xc, yc = _coords_centro(c)
-            xs.append(xc)
-            ys.append(yc)
-            amps.append(amplitudes_potencial[c])
+        for carga_id in cargas:
+            if hasattr(parametros_carga, 'loc'):
+                if 'carga_id' in parametros_carga.columns:
+                    row = parametros_carga.loc[parametros_carga['carga_id'] == carga_id].iloc[0]
+                else:
+                    row = parametros_carga.loc[carga_id]
+            else:
+                row = {k: v[carga_id] for k, v in parametros_carga.items()}
+            if 'componentes' in row:
+                comps = row['componentes']
+                if isinstance(comps, str):
+                    comps = json.loads(comps)
+            else:
+                comps = [{'cx': row['centro_x'], 'cy': row['centro_y']}]
+            for c in comps:
+                xs.append(float(c['cx']))
+                ys.append(float(c['cy']))
+                amps.append(abs(float(amplitudes_potencial[carga_id])))
         return xs, ys, amps
 
     fig = go.Figure()
@@ -484,7 +925,7 @@ def cria_grafico_distribuicao_max_phi(
             colorscale="Viridis",
             cmin=amin, cmax=amax,
             showscale=True,
-            colorbar=dict(title="φ̃ (x,y) máximo", x=1.02, len=0.55),
+            colorbar=dict(title="max |φ̃(x,y)|", x=1.02, len=0.55),
         ),
         showlegend=False,
         hoverinfo='skip',
@@ -509,7 +950,7 @@ def cria_grafico_distribuicao_max_phi(
             "<b>Treino</b><br>"
             "centro_x = %{x:.3f}<br>"
             "centro_y = %{y:.3f}<br>"
-            "φ̃ (x,y) máxima = %{marker.color:.3e}<br>"
+            "max |φ̃(x,y)| = %{marker.color:.3e}<br>"
             "<extra></extra>"
         )
     ))
@@ -532,7 +973,7 @@ def cria_grafico_distribuicao_max_phi(
             "<b>Validação</b><br>"
             "centro_x = %{x:.3f}<br>"
             "centro_y = %{y:.3f}<br>"
-            "φ̃ (x,y) máxima = %{marker.color:.3e}<br>"
+            "max |φ̃(x,y)| = %{marker.color:.3e}<br>"
             "<extra></extra>"
         )
     ))
@@ -570,8 +1011,8 @@ def cria_grafico_distribuicao_max_phi(
                  f"Teste: {n_test} ({n_test/total*100:.1f}%)</span>",
             x=0.5, y=0.95, font=dict(size=20)
         ),
-        xaxis_title="x (Centro da Gaussiana)",
-        yaxis_title="y (Centro da Gaussiana)",
+        xaxis_title="x (Centro da componente)",
+        yaxis_title="y (Centro da componente)",
         width=1200, height=900,
         legend=dict(
             title="Legenda",
@@ -623,8 +1064,8 @@ def cria_grafico_distribuicao_cargas(
     total   = n_train + n_val + n_test
 
     amps_global = [float(np.max(np.abs(densidades_por_carga[c]))) for c in cargas_ids]
-    amin = float(min(amps_global))
-    amax = float(max(amps_global))
+    amax = max(float(max(amps_global)), 1e-12)
+    amin = -amax
 
     Xg, Yg = np.meshgrid(grid_x, grid_y, indexing="ij")
     xs = Xg.ravel(order="F")
@@ -651,14 +1092,14 @@ def cria_grafico_distribuicao_cargas(
         visivel = (i_carga == 0)
         conjunto = _conjunto_de(carga_id)
 
-        fig.add_trace(go.Scatter(
+        fig.add_trace(go.Scattergl(
             x=xs,
             y=ys,
             mode='markers',
             marker=dict(
-                size=15,
+                size=4,
                 color=zs,
-                colorscale="Viridis",
+                colorscale="RdBu_r",
                 cmin=amin, cmax=amax,
                 showscale=False,
                 line=dict(width=0),
@@ -675,11 +1116,11 @@ def cria_grafico_distribuicao_cargas(
             ),
         ))
 
-    fig.add_trace(go.Scatter(
+    fig.add_trace(go.Scattergl(
         x=[None], y=[None],
         mode='markers',
         marker=dict(
-            colorscale="Viridis",
+            colorscale="RdBu_r",
             cmin=amin, cmax=amax,
             showscale=True,
             colorbar=dict(
@@ -802,7 +1243,7 @@ def cria_grafico_historico_treinamento(
             font=dict(size=16)
         ),
         xaxis_title="Época",
-        yaxis_title="Função de Custo (MSE)",
+        yaxis_title="Função de Custo (MSE / MSE ponderado)",
         width=1400,
         height=800,
         legend=dict(
@@ -858,200 +1299,558 @@ def cria_grafico_previsoes_espaco_fases(
     titulo="Dados Reais vs Previsões do Modelo"
 ):
     """
-    Painel esquerdo: φ̃ real (solução espectral). Painel direito: φ̃ previsto (MLP).
-    Cada ponto da malha de integração numérica é colorido pelo valor de φ̃ naquele ponto.
+    Cria três painéis de curvas de nível:
+
+    - Potencial elétrico real (solução espectral).
+    - Potencial elétrico previsto (MLP).
+    - Erro absoluto entre as soluções.
+
+    Cada distribuição possui uma escala de cores simétrica
+    individual, compartilhada entre o potencial real e o previsto.
+
+    O erro absoluto possui uma escala de cores independente.
+
+    Preserva a assinatura original e as métricas RMSE, WRMSE e R².
     """
 
-    n_cargas = phi_pred.shape[0]
-    N_plus_1 = phi_pred.shape[1]
+    phi_pred = np.asarray(phi_pred)
+    phi_true = np.asarray(phi_true)
 
-    phi_vmin = float(min(phi_pred.min(), phi_true.min()))
-    phi_vmax = float(max(phi_pred.max(), phi_true.max()))
+    x_grid = np.asarray(x_grid)
+    y_grid = np.asarray(y_grid)
+
+    n_cargas = phi_pred.shape[0]
+
+    if (
+        n_cargas == 0
+        or phi_pred.shape != phi_true.shape
+        or phi_pred.shape[1:] != (len(x_grid), len(y_grid))
+    ):
+        raise ValueError("Potenciais incompatíveis com a malha.")
+
+    # ==========================================================
+    # Pesos espaciais de Clenshaw-Curtis
+    # ==========================================================
+
+    pesos = []
+
+    for grid in (x_grid, y_grid):
+
+        N = len(grid) - 1
+
+        if N < 2:
+            raise ValueError("A malha GLC deve ter N >= 2.")
+
+        theta = np.pi * np.arange(N + 1) / N
+
+        esperado = (
+            (max(grid) + min(grid)) / 2
+            + (max(grid) - min(grid)) / 2 * np.cos(theta)
+        )
+
+        if not (
+            np.allclose(grid, esperado)
+            or np.allclose(grid, esperado[::-1])
+        ):
+            raise ValueError(
+                "A quadratura requer coordenadas GLC ordenadas."
+            )
+
+        w = np.zeros(N + 1)
+        v = np.ones(N - 1)
+
+        if N % 2 == 0:
+
+            w[0] = w[-1] = 1 / (N**2 - 1)
+
+            for k in range(1, N // 2):
+
+                v -= (
+                    2 * np.cos(2 * k * theta[1:-1])
+                    / (4 * k**2 - 1)
+                )
+
+            v -= (
+                np.cos(N * theta[1:-1])
+                / (N**2 - 1)
+            )
+
+        else:
+
+            w[0] = w[-1] = 1 / N**2
+
+            for k in range(1, (N + 1) // 2):
+
+                v -= (
+                    2 * np.cos(2 * k * theta[1:-1])
+                    / (4 * k**2 - 1)
+                )
+
+        w[1:-1] = 2 * v / N
+
+        pesos.append(w / w.sum())
+
+    pesos_2d = np.outer(*pesos)
+
+    # ==========================================================
+    # Ordenação das coordenadas da malha GLC
+    # ==========================================================
+
+    idx_x = np.argsort(x_grid)
+    idx_y = np.argsort(y_grid)
+
+    x_plot = x_grid[idx_x]
+    y_plot = y_grid[idx_y]
 
     MAX_CARGAS_VIS = min(10, n_cargas)
 
+    # ==========================================================
+    # Criação dos três painéis
+    # ==========================================================
+
     fig = make_subplots(
-        rows=1, cols=2,
-        subplot_titles=("Potencial Elétrico φ̃ Real (Solução Espectral)",
-                        "Potencial Elétrico φ̃ Previsto (MLP)"),
+        rows=1,
+        cols=3,
+        subplot_titles=(
+            "Potencial Elétrico Real (Método Espectral)",
+            "Potencial Elétrico Previsto (MLP)",
+            "Erro Absoluto"
+        ),
         horizontal_spacing=0.12,
     )
 
-    Xg, Yg = np.meshgrid(x_grid, y_grid, indexing="ij")
-    xs = Xg.ravel(order="F")
-    ys = Yg.ravel(order="F")
+    # ==========================================================
+    # Construção das curvas de nível por distribuição
+    # ==========================================================
 
     for i_carga in range(MAX_CARGAS_VIS):
+
         visivel = (i_carga == 0)
 
-        # φ̃ real (painel esquerdo)
-        zs_true = phi_true[i_carga].ravel(order="F")
+        potencial_real = phi_true[i_carga]
+        potencial_previsto = phi_pred[i_carga]
+
+        erro_absoluto = np.abs(
+            potencial_real - potencial_previsto
+        )
+
+        # Escala simétrica individual compartilhada entre
+        # o potencial real e o previsto.
+
+        phi_vmax = max(
+            float(np.abs(potencial_real).max()),
+            float(np.abs(potencial_previsto).max()),
+            1e-12,
+        )
+
+        phi_vmin = -phi_vmax
+
+        # Escala independente para o erro absoluto.
+
+        erro_vmax = max(
+            float(erro_absoluto.max()),
+            1e-12,
+        )
+
+        # Ordenação das matrizes e transposição para o Plotly.
+        # As matrizes originais possuem organização (x, y).
+        # O go.Contour espera organização (y, x).
+
+        z_real = potencial_real[np.ix_(idx_x, idx_y)].T
+
+        z_previsto = potencial_previsto[
+            np.ix_(idx_x, idx_y)
+        ].T
+
+        z_erro = erro_absoluto[
+            np.ix_(idx_x, idx_y)
+        ].T
+
+        # ======================================================
+        # Painel 1: potencial elétrico real
+        # ======================================================
+
         fig.add_trace(
-            go.Scatter(
-                x=xs, y=ys,
-                mode='markers',
-                marker=dict(
-                    size=12,
-                    color=zs_true,
-                    colorscale="Viridis",
-                    cmin=phi_vmin, cmax=phi_vmax,
-                    showscale=False,
-                    line=dict(width=0),
+            go.Contour(
+                x=x_plot,
+                y=y_plot,
+                z=z_real,
+
+                colorscale="RdBu_r",
+                zmin=phi_vmin,
+                zmax=phi_vmax,
+                zauto=False,
+
+                autocontour=False,
+
+                contours=dict(
+                    start=phi_vmin,
+                    end=phi_vmax,
+                    size=(phi_vmax - phi_vmin) / 20,
+                    coloring="fill",
+                    showlines=True,
                 ),
+
+                line=dict(
+                    width=0.5,
+                    color="rgba(0, 0, 0, 0.25)",
+                    smoothing=0,
+                ),
+
+                showscale=False,
                 visible=visivel,
                 showlegend=False,
-                name=f"ρ̃(x,y) {i_carga} (Real (Método Espectral))",
+
+                name=f"Potencial real {i_carga}",
+
                 hovertemplate=(
-                    f"<b>ρ̃(x,y) {i_carga} (Real (Método Espectral))</b><br>"
+                    "<b>Potencial Elétrico Real</b><br>"
                     "x = %{x:.3f}<br>"
                     "y = %{y:.3f}<br>"
-                    "φ̃ = %{marker.color:.3e}<br>"
+                    "φ̃ = %{z:.6e}<br>"
                     "<extra></extra>"
                 ),
             ),
-            row=1, col=1,
+            row=1,
+            col=1,
         )
 
-        # φ̃ previsto (painel direito)
-        zs_pred = phi_pred[i_carga].ravel(order="F")
+        # ======================================================
+        # Painel 2: potencial elétrico previsto
+        # ======================================================
+
         fig.add_trace(
-            go.Scatter(
-                x=xs, y=ys,
-                mode='markers',
-                marker=dict(
-                    size=12,
-                    color=zs_pred,
-                    colorscale="Viridis",
-                    cmin=phi_vmin, cmax=phi_vmax,
-                    showscale=False,
-                    line=dict(width=0),
-                ),
-                visible=visivel,
-                showlegend=False,
-                name=f"ρ̃(x,y) {i_carga} (Previsto (MLP))",
-                hovertemplate=(
-                    f"<b>ρ̃(x,y) {i_carga} (Previsto (MLP))</b><br>"
-                    "x = %{x:.3f}<br>"
-                    "y = %{y:.3f}<br>"
-                    "φ̃ = %{marker.color:.3e}<br>"
-                    "<extra></extra>"
-                ),
-            ),
-            row=1, col=2,
-        )
+            go.Contour(
+                x=x_plot,
+                y=y_plot,
+                z=z_previsto,
 
-    fig.add_trace(
-        go.Scatter(
-            x=[None], y=[None],
-            mode='markers',
-            marker=dict(
-                colorscale="Viridis",
-                cmin=phi_vmin, cmax=phi_vmax,
-                showscale=True,
-                colorbar=dict(
-                    title="φ̃ (x,y) Real",
-                    x=-0.10,
-                    len=0.65,
-                    xanchor="right",
-                ),
-            ),
-            showlegend=False,
-            hoverinfo='skip',
-            name='colorbar_phi_real',
-        ),
-        row=1, col=1,
-    )
+                colorscale="RdBu_r",
+                zmin=phi_vmin,
+                zmax=phi_vmax,
+                zauto=False,
 
-    fig.add_trace(
-        go.Scatter(
-            x=[None], y=[None],
-            mode='markers',
-            marker=dict(
-                colorscale="Viridis",
-                cmin=phi_vmin, cmax=phi_vmax,
+                autocontour=False,
+
+                contours=dict(
+                    start=phi_vmin,
+                    end=phi_vmax,
+                    size=(phi_vmax - phi_vmin) / 20,
+                    coloring="fill",
+                    showlines=True,
+                ),
+
+                line=dict(
+                    width=0.5,
+                    color="rgba(0, 0, 0, 0.25)",
+                    smoothing=0,
+                ),
+
                 showscale=True,
+
                 colorbar=dict(
-                    title="φ̃ (x,y) Previsto",
-                    x=1.10,
-                    len=0.65,
+                    title="φ̃(x,y)",
+                    x=0.65,
                     xanchor="left",
+                    len=0.70,
+                    thickness=15,
+                    tickformat=".2e",
+                ),
+
+                visible=visivel,
+                showlegend=False,
+
+                name=f"Potencial previsto {i_carga}",
+
+                hovertemplate=(
+                    "<b>Potencial Elétrico Previsto</b><br>"
+                    "x = %{x:.3f}<br>"
+                    "y = %{y:.3f}<br>"
+                    "φ̃ = %{z:.6e}<br>"
+                    "<extra></extra>"
                 ),
             ),
-            showlegend=False,
-            hoverinfo='skip',
-            name='colorbar_phi_pred',
-        ),
-        row=1, col=2,
-    )
+            row=1,
+            col=2,
+        )
 
-    def _param(carga_idx, chave):
-        if hasattr(parametros_cargas, 'iloc'):
-            return parametros_cargas.iloc[carga_idx][chave]
-        else:
-            return parametros_cargas[chave][carga_idx]
+        # ======================================================
+        # Painel 3: erro absoluto
+        # ======================================================
+
+        fig.add_trace(
+            go.Contour(
+                x=x_plot,
+                y=y_plot,
+                z=z_erro,
+
+                colorscale="Viridis",
+                zmin=0,
+                zmax=erro_vmax,
+                zauto=False,
+
+                autocontour=False,
+
+                contours=dict(
+                    start=0,
+                    end=erro_vmax,
+                    size=erro_vmax / 20,
+                    coloring="fill",
+                    showlines=True,
+                ),
+
+                line=dict(
+                    width=0.5,
+                    color="rgba(0, 0, 0, 0.25)",
+                    smoothing=0,
+                ),
+
+                showscale=True,
+
+                colorbar=dict(
+                    title="Erro absoluto",
+                    x=1.02,
+                    xanchor="left",
+                    len=0.70,
+                    thickness=15,
+                    tickformat=".2e",
+                ),
+
+                visible=visivel,
+                showlegend=False,
+
+                name=f"Erro absoluto {i_carga}",
+
+                hovertemplate=(
+                    "<b>Erro Absoluto</b><br>"
+                    "x = %{x:.3f}<br>"
+                    "y = %{y:.3f}<br>"
+                    "|φ̃ real − φ̃ previsto| = %{z:.6e}<br>"
+                    "<extra></extra>"
+                ),
+            ),
+            row=1,
+            col=3,
+        )
+
+    # ==========================================================
+    # Métricas individuais por distribuição
+    # ==========================================================
 
     def _metricas_carga(i_carga):
+
         y_true = phi_true[i_carga].flatten()
         y_pred = phi_pred[i_carga].flatten()
-        rmse = float(np.sqrt(mean_squared_error(y_true, y_pred)))
-        r2   = float(r2_score(y_true, y_pred))
-        return rmse, r2
 
-    def _subtitulo_carga(i_carga):
-        rmse, r2 = _metricas_carga(i_carga)
-        return (
-            f"Densidade de Carga ρ̃(x,y) {i_carga} | "
-            f"RMSE = {rmse:.3e} | R² = {r2:.4f}"
+        rmse = float(
+            np.sqrt(mean_squared_error(y_true, y_pred))
         )
 
-    n_tracos_dados = 2 * MAX_CARGAS_VIS
-    botoes = []
-    for i_carga in range(MAX_CARGAS_VIS):
-        visibilidade = [False] * n_tracos_dados + [True, True]
-        visibilidade[2 * i_carga]     = True
-        visibilidade[2 * i_carga + 1] = True
+        r2 = (
+            float(r2_score(y_true, y_pred))
+            if np.ptp(y_true) > 0
+            else np.nan
+        )
 
-        botoes.append(dict(
-            label=f"ρ̃(x,y) {i_carga} - Parâmetros: A={_param(i_carga, 'amplitude'):.2e}, "
-                  f"c=({_param(i_carga, 'centro_x'):.2f}, "
-                  f"{_param(i_carga, 'centro_y'):.2f})",
-            method="update",
-            args=[
-                {"visible": visibilidade},
-                {"title.text":
-                    f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>"
-                    f"<span style='font-size:16px; color:#555555;'>"
-                    f"{_subtitulo_carga(i_carga)}</span>"}
-            ],
-        ))
+        wrmse = float(
+            np.sqrt(
+                np.sum(
+                    pesos_2d
+                    * (
+                        phi_pred[i_carga]
+                        - phi_true[i_carga]
+                    )**2
+                )
+            )
+        )
+
+        erro_maximo = float(
+            np.abs(
+                phi_pred[i_carga]
+                - phi_true[i_carga]
+            ).max()
+        )
+
+        return rmse, wrmse, r2, erro_maximo
+
+    # ==========================================================
+    # Subtítulo com identificação e métricas
+    # ==========================================================
+
+    def _subtitulo_carga(i_carga):
+
+        rmse, wrmse, r2, erro_maximo = _metricas_carga(
+            i_carga
+        )
+
+        r2_texto = (
+            f"{r2:.6f}"
+            if np.isfinite(r2)
+            else "Indefinido"
+        )
+
+        if hasattr(parametros_cargas, "iloc"):
+
+            dados = parametros_cargas.iloc[i_carga]
+
+            carga_id = dados.get("carga_id", i_carga)
+
+            configuracao = dados.get(
+                "configuracao_fisica", ""
+            )
+
+            n_componentes = dados.get(
+                "n_componentes", ""
+            )
+
+        else:
+
+            carga_id = parametros_cargas.get(
+                "carga_id", range(n_cargas)
+            )[i_carga]
+
+            configuracao = parametros_cargas.get(
+                "configuracao_fisica", [""] * n_cargas
+            )[i_carga]
+
+            n_componentes = parametros_cargas.get(
+                "n_componentes", [""] * n_cargas
+            )[i_carga]
+
+        return (
+            f"Distribuição {i_carga} | "
+            f"Carga ID: {carga_id} | "
+            f"Tipo: {configuracao} | "
+            f"K = {n_componentes}<br>"
+            f"RMSE = {rmse:.3e} | "
+            f"WRMSE = {wrmse:.3e} | "
+            f"R² = {r2_texto} | "
+            f"Erro máximo = {erro_maximo:.3e}"
+        )
+
+    # ==========================================================
+    # Menu interativo de seleção das distribuições
+    # ==========================================================
+
+    n_tracos_dados = 3 * MAX_CARGAS_VIS
+
+    botoes = []
+
+    for i_carga in range(MAX_CARGAS_VIS):
+
+        visibilidade = [False] * n_tracos_dados
+
+        visibilidade[3 * i_carga] = True
+        visibilidade[3 * i_carga + 1] = True
+        visibilidade[3 * i_carga + 2] = True
+
+        botoes.append(
+            dict(
+                label=f"Distribuição {i_carga}",
+
+                method="update",
+
+                args=[
+                    {
+                        "visible": visibilidade
+                    },
+                    {
+                        "title.text": (
+                            f"<span style='font-size:20px; "
+                            f"font-weight:bold;'>{titulo}</span>"
+                            f"<br><br>"
+                            f"<span style='font-size:14px; "
+                            f"color:#555555;'>"
+                            f"{_subtitulo_carga(i_carga)}"
+                            f"</span>"
+                        )
+                    }
+                ],
+            )
+        )
+
+    # ==========================================================
+    # Configuração do layout
+    # ==========================================================
 
     fig.update_layout(
+
         title=dict(
-            text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>"
-                 f"<span style='font-size:16px; color:#555555;'>"
-                 f"{_subtitulo_carga(0)}</span>",
-            x=0.5, y=0.97, font=dict(size=20),
+            text=(
+                f"<span style='font-size:20px; "
+                f"font-weight:bold;'>{titulo}</span>"
+                f"<br><br>"
+                f"<span style='font-size:14px; "
+                f"color:#555555;'>"
+                f"{_subtitulo_carga(0)}</span>"
+            ),
+            x=0.5,
+            y=0.97,
+            xanchor="center",
+            font=dict(size=20),
         ),
-        updatemenus=[dict(
-            type="dropdown",
-            buttons=botoes,
-            direction="down",
-            x=1.10, y=1.00,
-            xanchor="left", yanchor="top",
-            showactive=True,
-            bgcolor="white", bordercolor="black",
-            font=dict(size=13),
-        )],
-        width=1600, height=700,
-        hovermode='closest',
-        plot_bgcolor='white',
-        margin=dict(t=170, r=300, b=60, l=130),
+
+        updatemenus=[
+            dict(
+                type="dropdown",
+                buttons=botoes,
+                direction="down",
+                x=1.0,
+                y=1.12,
+                xanchor="right",
+                yanchor="top",
+                showactive=True,
+                bgcolor="white",
+                bordercolor="black",
+                font=dict(size=13),
+            )
+        ],
+
+        width=1800,
+        height=750,
+
+        hovermode="closest",
+
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+
+        margin=dict(
+            t=200,
+            r=150,
+            b=70,
+            l=70,
+        ),
     )
 
-    fig.update_xaxes(title_text="x", row=1, col=1)
-    fig.update_yaxes(title_text="y", row=1, col=1, scaleanchor="x", scaleratio=1)
-    fig.update_xaxes(title_text="x", row=1, col=2)
-    fig.update_yaxes(title_text="y", row=1, col=2, scaleanchor="x", scaleratio=1)
+    # ==========================================================
+    # Configuração dos eixos espaciais
+    # ==========================================================
+
+    for col in range(1, 4):
+
+        eixo_x = "x" if col == 1 else f"x{col}"
+
+        fig.update_xaxes(
+            title_text="x",
+            range=[x_plot.min(), x_plot.max()],
+            showgrid=False,
+            zeroline=False,
+            constrain="domain",
+            row=1,
+            col=col,
+        )
+
+        fig.update_yaxes(
+            title_text="y",
+            range=[y_plot.min(), y_plot.max()],
+            scaleanchor=eixo_x,
+            scaleratio=1,
+            showgrid=False,
+            zeroline=False,
+            constrain="domain",
+            row=1,
+            col=col,
+        )
 
     return fig
 
@@ -1059,7 +1858,8 @@ def cria_grafico_previsoes_espaco_fases(
 def cria_grafico_real_previsto_mlp(
     predictions,
     y_true,
-    titulo="Previsões do Modelo MLP"
+    titulo="Previsões do Modelo MLP",
+    pesos_espaciais=None
 ):
     """
     Cria uma figura com dois painéis lado a lado:
@@ -1073,6 +1873,10 @@ def cria_grafico_real_previsto_mlp(
     malha.
     """
 
+    predictions = np.asarray(predictions)
+    y_true = np.asarray(y_true)
+    if predictions.shape != y_true.shape or not y_true.size:
+        raise ValueError("Previsões e alvos incompatíveis.")
     y_pred_flat = predictions.flatten() if predictions.ndim > 1 else predictions
     y_true_flat = y_true.flatten()     if y_true.ndim     > 1 else y_true
 
@@ -1082,6 +1886,16 @@ def cria_grafico_real_previsto_mlp(
     rmse = float(np.sqrt(mean_squared_error(y_true_flat, y_pred_flat)))
     r2   = float(r2_score(y_true_flat, y_pred_flat))
 
+    texto_wrmse = ""
+    if pesos_espaciais is not None:
+        w = np.asarray(pesos_espaciais, dtype=float).ravel()
+        if y_true.ndim != 2 or w.size != y_true.shape[1] or not np.isfinite(w).all() or np.any(w < 0) or w.sum() <= 0:
+            raise ValueError("Pesos incompatíveis com os vetores da malha.")
+        wrmse = np.sqrt(np.mean(np.sum((predictions-y_true)**2 * (w/w.sum()), axis=1)))
+        texto_wrmse = f" | WRMSE: {wrmse:.4e}"
+
+    # Limite apenas visual; métricas calculadas sobre todos os pontos.
+    idx = np.linspace(0, y_true_flat.size-1, min(100000, y_true_flat.size), dtype=int)
     fig = make_subplots(
         rows=1, cols=2,
         subplot_titles=("Real vs. Previsto",
@@ -1093,9 +1907,9 @@ def cria_grafico_real_previsto_mlp(
     # dispersão real vs. previsto
     # -----------------------------------------------------------------
     fig.add_trace(
-        go.Scatter(
-            x=y_true_flat,
-            y=y_pred_flat,
+        go.Scattergl(
+            x=y_true_flat[idx],
+            y=y_pred_flat[idx],
             mode='markers',
             name='Real vs. Previsto',
             marker=dict(color='#BF360C', size=3, opacity=0.5, symbol='circle'),
@@ -1127,9 +1941,9 @@ def cria_grafico_real_previsto_mlp(
     # erro absoluto vs. valor real
     # -----------------------------------------------------------------
     fig.add_trace(
-        go.Scatter(
-            x=y_true_flat,
-            y=erro_absoluto,
+        go.Scattergl(
+            x=y_true_flat[idx],
+            y=erro_absoluto[idx],
             mode='markers',
             name='Erro Absoluto vs. φ̃ real',
             marker=dict(color='#1565C0', size=3, opacity=0.5, symbol='diamond'),
@@ -1146,7 +1960,7 @@ def cria_grafico_real_previsto_mlp(
         title=dict(
             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>"
                  f"<span style='font-size:20px; color:#555555;'>"
-                 f"<sup>RMSE: {rmse:.4e} | R²: {r2:.4f}</sup></span>",
+                 f"<sup>RMSE: {rmse:.4e}{texto_wrmse} | R²: {r2:.4f}</sup></span>",
             x=0.5,
             y=0.95,
             font=dict(size=20),
@@ -1188,1263 +2002,6 @@ def cria_grafico_real_previsto_mlp(
     fig.update_yaxes(title_text="Erro Absoluto", row=1, col=2,
                      showgrid=True, gridcolor='lightgray',
                      title_font=dict(size=14), tickfont=dict(size=12),
-                     type='log')
+                     type='linear')
 
     return fig
-
-
-# def cria_grafico_trajetorias_completas(
-#     posicoes_true, velocidades_true,
-#     posicoes_pred, velocidades_pred,
-#     tempos,
-#     num_trajetorias=5,
-#     titulo="Trajetórias Completas: Real vs Previsto"
-# ):
-#     """
-#     Cria gráfico mostrando trajetórias completas no espaço de fases.
-    
-#     Args:
-#         posicoes_true: Posições reais (n_trajetorias, n_timesteps)
-#         velocidades_true: Velocidades reais (n_trajetorias, n_timesteps)
-#         posicoes_pred: Posições previstas (n_trajetorias, n_timesteps)
-#         velocidades_pred: Velocidades previstas (n_trajetorias, n_timesteps)
-#         tempos: Array com os tempos
-#         num_trajetorias: Número de trajetórias a serem exibidas
-#         titulo: Título do gráfico
-        
-#     Returns:
-#         Figura Plotly
-#     """
-#     fig = make_subplots(
-#         rows=1, cols=2,
-#         subplot_titles=('Espaço de Fases', 'Posição e Velocidade vs Tempo'),
-#         horizontal_spacing=0.15
-#     )
-    
-#     n_trajetorias = min(num_trajetorias, len(posicoes_true))
-#     indices = np.random.choice(len(posicoes_true), n_trajetorias, replace=False)
-    
-#     for idx, i in enumerate(indices):
-#         cor = CORES_PALETA[idx % len(CORES_PALETA)]
-        
-#         # Espaço de fases
-#         # Real
-#         fig.add_trace(
-#             go.Scatter(
-#                 x=posicoes_true[i],
-#                 y=velocidades_true[i],
-#                 mode='lines',
-#                 name=f'Real {i}',
-#                 line=dict(color=cor, width=2, dash='solid'),
-#                 legendgroup=f'traj_{i}',
-#                 showlegend=True,
-#                 hovertemplate=(
-#                     f"<b>Trajetória Real {i}</b><br>" +
-#                     f"Posição: %{{x:.3f}} m<br>" +
-#                     f"Velocidade: %{{y:.3f}} m/s<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ),
-#             row=1, col=1
-#         )
-        
-#         # Previsto
-#         fig.add_trace(
-#             go.Scatter(
-#                 x=posicoes_pred[i],
-#                 y=velocidades_pred[i],
-#                 mode='lines',
-#                 name=f'Previsto {i}',
-#                 line=dict(color=cor, width=2, dash='dash'),
-#                 legendgroup=f'traj_{i}',
-#                 showlegend=False,
-#                 hovertemplate=(
-#                     f"<b>Trajetória Prevista {i}</b><br>" +
-#                     f"Posição: %{{x:.3f}} m<br>" +
-#                     f"Velocidade: %{{y:.3f}} m/s<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ),
-#             row=1, col=1
-#         )
-        
-#         # Posição vs Tempo
-#         fig.add_trace(
-#             go.Scatter(
-#                 x=tempos,
-#                 y=posicoes_true[i],
-#                 mode='lines',
-#                 name=f'Posição Real {i}',
-#                 line=dict(color=cor, width=2, dash='solid'),
-#                 legendgroup=f'traj_{i}',
-#                 showlegend=False,
-#                 hovertemplate=(
-#                     f"<b>Posição Real {i}</b><br>" +
-#                     f"Tempo: %{{x:.3f}} s<br>" +
-#                     f"Posição: %{{y:.3f}} m<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ),
-#             row=1, col=2
-#         )
-        
-#         fig.add_trace(
-#             go.Scatter(
-#                 x=tempos,
-#                 y=posicoes_pred[i],
-#                 mode='lines',
-#                 name=f'Posição Prevista {i}',
-#                 line=dict(color=cor, width=2, dash='dash'),
-#                 legendgroup=f'traj_{i}',
-#                 showlegend=False,
-#                 hovertemplate=(
-#                     f"<b>Posição Prevista {i}</b><br>" +
-#                     f"Tempo: %{{x:.3f}} s<br>" +
-#                     f"Posição: %{{y:.3f}} m<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ),
-#             row=1, col=2
-#         )
-    
-#     fig.update_xaxes(title_text="Posição (m)", row=1, col=1)
-#     fig.update_yaxes(title_text="Velocidade (m/s)", row=1, col=1)
-#     fig.update_xaxes(title_text="Tempo (s)", row=1, col=2)
-#     fig.update_yaxes(title_text="Posição (m)", row=1, col=2)
-    
-#     fig.update_layout(
-#         title=dict(
-#             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span>",
-#             x=0.5,
-#             y=0.95,
-#             font=dict(size=20)
-#         ),
-#         width=1600,
-#         height=800,
-#         showlegend=True,
-#         legend=dict(
-#             title="Legenda",
-#             x=1.02,
-#             y=0.5,
-#             xanchor='left',
-#             yanchor='middle',
-#             bgcolor='rgba(255, 255, 255, 0.9)',
-#             bordercolor='black',
-#             borderwidth=1,
-#             font=dict(size=12)
-#         ),
-#         hovermode='closest',
-#         plot_bgcolor='white',
-#         margin=dict(t=100)
-#     )
-    
-#     return fig
-
-
-# def cria_grafico_interpolacao_completo(
-#     tempos_lista,
-#     posicao_lista,
-#     velocidade_lista,
-#     casos_info,
-#     titulo="Interpolação do Modelo: Posição e Velocidade vs Tempo - Oscilador de Van der Pol"
-# ):
-#     """
-#     Cria gráfico 2D combinando posição e velocidade no tempo.
-#     Trabalha com trajetórias completas previstas a partir das condições iniciais.
-    
-#     Args:
-#         tempos_lista: Lista de arrays com os tempos para cada caso
-#         posicao_lista: Lista de arrays com as posições previstas para cada caso
-#         velocidade_lista: Lista de arrays com as velocidades previstas para cada caso
-#         casos_info: Lista de dicionários com informações dos casos (nome, x0, y0, cor, nome_legenda)
-#         titulo: Título do gráfico
-        
-#     Returns:
-#         Figura Plotly
-#     """
-#     fig = go.Figure()
-    
-#     def clarear_cor(cor, fator=0.5):
-#         """Clareia uma cor hexadecimal."""
-#         cor = cor.lstrip('#')
-#         r, g, b = int(cor[0:2], 16), int(cor[2:4], 16), int(cor[4:6], 16)
-#         r = min(255, int(r + (255 - r) * fator))
-#         g = min(255, int(g + (255 - g) * fator))
-#         b = min(255, int(b + (255 - b) * fator))
-#         return f'#{r:02x}{g:02x}{b:02x}'
-    
-#     for i, (tempos, posicao, velocidade) in enumerate(zip(tempos_lista, posicao_lista, velocidade_lista)):
-#         caso = casos_info[i]
-        
-#         nome_legenda = caso.get('nome_legenda', caso['nome'])
-        
-#         cor_velocidade = clarear_cor(caso['cor'], fator=0.6)
-        
-#         # posição
-#         fig.add_trace(go.Scatter(
-#             x=tempos,
-#             y=posicao,
-#             mode='lines',
-#             name=f"{nome_legenda} - Posição",
-#             line=dict(color=caso['cor'], width=2, dash='solid'),
-#             legendgroup=f"posicao_{i}",
-#             hovertemplate=(
-#                 f"<b>{nome_legenda} - Posição</b><br>" +
-#                 f"x₀ = {caso['x0']:.3f}<br>" +
-#                 f"y₀ = {caso['y0']:.3f}<br>" +
-#                 f"Tempo: %{{x:.3f}} s<br>" +
-#                 f"Posição: %{{y:.3f}}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-        
-#         # velocidade
-#         fig.add_trace(go.Scatter(
-#             x=tempos,
-#             y=velocidade,
-#             mode='lines',
-#             name=f"{nome_legenda} - Velocidade",
-#             line=dict(color=cor_velocidade, width=2, dash='solid'),
-#             legendgroup=f"velocidade_{i}",
-#             hovertemplate=(
-#                 f"<b>{nome_legenda} - Velocidade</b><br>" +
-#                 f"x₀ = {caso['x0']:.3f}<br>" +
-#                 f"y₀ = {caso['y0']:.3f}<br>" +
-#                 f"Tempo: %{{x:.3f}} s<br>" +
-#                 f"Velocidade: %{{y:.3f}}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-    
-#     fig.update_layout(
-#         title=dict(
-#             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>",
-#             x=0.35,
-#             font=dict(size=16)
-#         ),
-#         xaxis_title="Tempo (s)",
-#         yaxis_title="Estado",
-#         width=1400,
-#         height=900,
-#         legend=dict(
-#             title="Legenda",
-#             x=1.05,
-#             y=0.75,
-#             xanchor='left',
-#             yanchor='top',
-#             bgcolor='rgba(255, 255, 255, 0.9)',
-#             bordercolor='black',
-#             borderwidth=1,
-#             font=dict(size=14),
-#             itemclick="toggle",
-#             itemdoubleclick="toggleothers"
-#         ),
-#         hovermode='closest',
-#         plot_bgcolor='white',
-#         paper_bgcolor='white',
-#         xaxis=dict(
-#             showgrid=True,
-#             gridcolor='darkgray',
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         ),
-#         yaxis=dict(
-#             showgrid=True,
-#             gridcolor='darkgray',
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         )
-#     )
-    
-#     return fig
-
-
-# def cria_grafico_interpolacao_espaco_fases(
-#     posicao_lista,
-#     velocidade_lista,
-#     casos_info,
-#     titulo="Interpolação do Modelo no Espaço de Fases - Oscilador de Van der Pol"
-# ):
-#     """
-#     Cria gráfico 2D mostrando as trajetórias previstas no espaço de fases.
-#     Trabalha com trajetórias completas previstas a partir das condições iniciais.
-    
-#     Args:
-#         posicao_lista: Lista de arrays com as posições previstas para cada caso
-#         velocidade_lista: Lista de arrays com as velocidades previstas para cada caso
-#         casos_info: Lista de dicionários com informações dos casos (nome, x0, y0, cor, nome_legenda)
-#         titulo: Título do gráfico
-        
-#     Returns:
-#         Figura Plotly
-#     """
-#     fig = go.Figure()
-    
-#     for i, (posicao, velocidade) in enumerate(zip(posicao_lista, velocidade_lista)):
-#         caso = casos_info[i]
-        
-#         nome_legenda = caso.get('nome_legenda', caso['nome'])
-        
-#         # trajetória completa no espaço de fases
-#         fig.add_trace(go.Scatter(
-#             x=posicao,
-#             y=velocidade,
-#             mode='lines',
-#             name=nome_legenda,
-#             line=dict(color=caso['cor'], width=2),
-#             hovertemplate=(
-#                 f"<b>{nome_legenda}</b><br>" +
-#                 f"x₀ = {caso['x0']:.3f}<br>" +
-#                 f"y₀ = {caso['y0']:.3f}<br>" +
-#                 f"Posição: %{{x:.3f}}<br>" +
-#                 f"Velocidade: %{{y:.3f}}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-        
-#         # ponto inicial (condição inicial)
-#         fig.add_trace(go.Scatter(
-#             x=[posicao[0]],
-#             y=[velocidade[0]],
-#             mode='markers',
-#             marker=dict(
-#                 color=caso['cor'],
-#                 size=12,
-#                 symbol='circle',
-#                 line=dict(color='white', width=1.5)
-#             ),
-#             name=f"Início - {nome_legenda}",
-#             showlegend=False,
-#             hovertemplate=(
-#                 f"<b>Condição Inicial - {nome_legenda}</b><br>" +
-#                 f"x₀ = {caso['x0']:.3f}<br>" +
-#                 f"y₀ = {caso['y0']:.3f}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-        
-#         # ponto final (fim da trajetória)
-#         fig.add_trace(go.Scatter(
-#             x=[posicao[-1]],
-#             y=[velocidade[-1]],
-#             mode='markers',
-#             marker=dict(
-#                 color=caso['cor'],
-#                 size=10,
-#                 symbol='x',
-#                 line=dict(color='white', width=1)
-#             ),
-#             name=f"Fim - {nome_legenda}",
-#             showlegend=False,
-#             hovertemplate=(
-#                 f"<b>Fim da Trajetória - {nome_legenda}</b><br>" +
-#                 f"Posição: %{{x:.3f}}<br>" +
-#                 f"Velocidade: %{{y:.3f}}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-    
-#     fig.update_layout(
-#         title=dict(
-#             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>" +
-#                  f"<span style='font-size:16px; color:#555555;'>",
-#             x=0.35,
-#             font=dict(size=16)
-#         ),
-#         xaxis_title="Posição",
-#         yaxis_title="Velocidade",
-#         width=1400,
-#         height=1000,
-#         legend=dict(
-#             title="Legenda",
-#             x=1.05,
-#             y=0.75,
-#             bgcolor='rgba(255, 255, 255, 0.9)',
-#             bordercolor='black',
-#             borderwidth=1,
-#             font=dict(size=14),
-#             itemclick="toggle",
-#             itemdoubleclick="toggleothers"
-#         ),
-#         hovermode='closest',
-#         plot_bgcolor='white',
-#         paper_bgcolor='white',
-#         xaxis=dict(
-#             showgrid=False,
-#             gridcolor='darkgray',
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         ),
-#         yaxis=dict(
-#             showgrid=False,
-#             gridcolor='darkgray',
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         )
-#     )
-    
-#     return fig
-
-
-# def cria_grafico_interpolacao_pontual_mlp(
-#     predictions,
-#     y_true,
-#     titulo="Interpolação Pontual de Posição e Velocidade - Oscilador de Van der Pol"
-# ):
-#     """
-#     Cria gráficos de dispersão para visualizar a interpolação pontual do modelo MLP.
-#     Agora trabalha com pontos achatados de trajetórias completas.
-    
-#     Args:
-#         predictions: array com as previsões (n_samples, 2) - [x, y] (pontos achatados)
-#         y_true: array com os valores reais (n_samples, 2) - [x, y] (pontos achatados)
-#         titulo: título do gráfico
-        
-#     Returns:
-#         Figura Plotly
-#     """
-#     fig = make_subplots(
-#         rows=1, cols=2,
-#         subplot_titles=('Posição', 'Velocidade'),
-#         horizontal_spacing=0.15
-#     )
-    
-#     cores = ['blue', 'green']
-#     nomes = ['Posição', 'Velocidade']
-    
-#     for i in range(2):
-#         fig.add_trace(
-#             go.Scatter(
-#                 x=y_true[:, i],
-#                 y=predictions[:, i],
-#                 mode='markers',
-#                 name=f'{nomes[i]}',
-#                 marker=dict(
-#                     color=cores[i],
-#                     size=3,
-#                     opacity=0.5
-#                 ),
-#                 hovertemplate=(
-#                     f"<b>{nomes[i]}</b><br>" +
-#                     f"Valor Real: %{{x:.3f}}<br>" +
-#                     f"Valor Previsto: %{{y:.3f}}<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ),
-#             row=1, col=i+1
-#         )
-        
-#         # linha y=x (referência)
-#         min_val = min(y_true[:, i].min(), predictions[:, i].min())
-#         max_val = max(y_true[:, i].max(), predictions[:, i].max())
-        
-#         fig.add_trace(
-#             go.Scatter(
-#                 x=[min_val, max_val],
-#                 y=[min_val, max_val],
-#                 mode='lines',
-#                 name='Referência (y=x)',
-#                 line=dict(color='red', width=2, dash='dash'),
-#                 showlegend=(i == 0),  # mostra apenas na primeira coluna
-#                 hovertemplate='Referência: %{x:.3f}<extra></extra>'
-#             ),
-#             row=1, col=i+1
-#         )
-        
-#         fig.update_xaxes(
-#             title_text=f'Valor Real {nomes[i]}',
-#             row=1, col=i+1,
-#             showgrid=True,
-#             gridcolor='lightgray',
-#             zeroline=True,
-#             zerolinecolor='lightgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         )
-        
-#         fig.update_yaxes(
-#             title_text=f'Valor Previsto {nomes[i]}',
-#             row=1, col=i+1,
-#             showgrid=True,
-#             gridcolor='lightgray',
-#             zeroline=True,
-#             zerolinecolor='lightgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         )
-    
-#     rmse_posicao = np.sqrt(mean_squared_error(y_true[:, 0], predictions[:, 0]))
-#     rmse_velocidade = np.sqrt(mean_squared_error(y_true[:, 1], predictions[:, 1]))
-#     r2_posicao = r2_score(y_true[:, 0], predictions[:, 0])
-#     r2_velocidade = r2_score(y_true[:, 1], predictions[:, 1])
-    
-#     fig.update_layout(
-#         title=dict(
-#             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>" +
-#                  f"<span style='font-size:20px; color:#555555;'>" +
-#                  f"<sup>RMSE Posição: {rmse_posicao:.4f} | RMSE Velocidade: {rmse_velocidade:.4f}</sup><br>" +
-#                  f"<sup>R² Posição: {r2_posicao:.4f} | R² Velocidade: {r2_velocidade:.4f}</sup><br>",
-#             x=0.45,
-#             y=0.92,
-#             font=dict(size=16)
-#         ),
-#         width=1400,
-#         height=700,
-#         showlegend=True,
-#         legend=dict(
-#             title="Legenda",
-#             x=1.02,
-#             y=0.5,
-#             xanchor='left',
-#             yanchor='middle',
-#             bgcolor='rgba(255, 255, 255, 0.9)',
-#             bordercolor='black',
-#             borderwidth=1,
-#             font=dict(size=14),
-#             itemclick="toggle",
-#             itemdoubleclick="toggleothers"
-#         ),
-#         plot_bgcolor='white',
-#         paper_bgcolor='white',
-#         hovermode='closest',
-#         margin=dict(t=180)
-#     )
-    
-#     return fig
-
-
-# def cria_grafico_interpolacao_pontual_espaco_fases(
-#     y_pos_true, y_vel_true,
-#     y_pos_pred, y_vel_pred,
-#     titulo="Interpolação Pontual no Espaço de Fases - Oscilador de Van der Pol"
-# ):
-#     """
-#     Cria gráfico 2D mostrando a interpolação pontual do modelo no espaço de fases.
-#     Agora mostra trajetórias completas previstas a partir das condições iniciais.
-    
-#     Args:
-#         y_pos_true: Posições reais (pontos achatados)
-#         y_vel_true: Velocidades reais (pontos achatados)
-#         y_pos_pred: Posições previstas (pontos achatados)
-#         y_vel_pred: Velocidades previstas (pontos achatados)
-#         titulo: Título do gráfico
-        
-#     Returns:
-#         Figura Plotly
-#     """
-#     fig = go.Figure()
-    
-#     # previsões do modelo
-#     fig.add_trace(go.Scatter(
-#         x=y_pos_pred.flatten(),
-#         y=y_vel_pred.flatten(),
-#         mode='markers',
-#         name='MLP',
-#         marker=dict(
-#             color='#BF360C',
-#             size=3,
-#             opacity=0.6,
-#             symbol='diamond'
-#         ),
-#         hovertemplate=(
-#             f"<b>MLP</b><br>" +
-#             f"Posição: %{{x:.3f}}<br>" +
-#             f"Velocidade: %{{y:.3f}}<br>" +
-#             f"<extra></extra>"
-#         )
-#     ))
-
-#     # dados reais (solução RK4)
-#     fig.add_trace(go.Scatter(
-#         x=y_pos_true.flatten(),
-#         y=y_vel_true.flatten(),
-#         mode='markers',
-#         name='Solução RK4',
-#         marker=dict(
-#             color='#1A237E',
-#             size=3,
-#             opacity=0.6,
-#             symbol='circle'
-#         ),
-#         hovertemplate=(
-#             f"<b>Solução RK4</b><br>" +
-#             f"Posição: %{{x:.3f}}<br>" +
-#             f"Velocidade: %{{y:.3f}}<br>" +
-#             f"<extra></extra>"
-#         )
-#     ))
-
-#     rmse_posicao = np.sqrt(mean_squared_error(y_pos_true.flatten(), y_pos_pred.flatten()))
-#     rmse_velocidade = np.sqrt(mean_squared_error(y_vel_true.flatten(), y_vel_pred.flatten()))
-#     r2_posicao = r2_score(y_pos_true.flatten(), y_pos_pred.flatten())
-#     r2_velocidade = r2_score(y_vel_true.flatten(), y_vel_pred.flatten())
-    
-#     fig.update_layout(
-#         title=dict(
-#             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>" +
-#                  f"<span style='font-size:20px; color:#555555;'>" +
-#                  f"<sup>RMSE Posição: {rmse_posicao:.4f} | RMSE Velocidade: {rmse_velocidade:.4f}</sup><br>" +
-#                  f"<sup>R² Posição: {r2_posicao:.4f} | R² Velocidade: {r2_velocidade:.4f}</sup><br>",
-#             x=0.5,
-#             y=0.92,
-#             font=dict(size=16)
-#         ),
-#         xaxis_title="Posição",
-#         yaxis_title="Velocidade",
-#         width=1400,
-#         height=1000,
-#         legend=dict(
-#             title="Legenda",
-#             x=0.95,
-#             y=0.85,
-#             xanchor='left',
-#             yanchor='middle',
-#             bgcolor='rgba(255, 255, 255, 0.9)',
-#             bordercolor='black',
-#             borderwidth=1,
-#             font=dict(size=14),
-#             itemclick="toggle",
-#             itemdoubleclick="toggleothers"
-#         ),
-#         hovermode='closest',
-#         plot_bgcolor='white',
-#         paper_bgcolor='white',
-#         margin=dict(t=180),
-#         xaxis=dict(
-#             showgrid=False,
-#             gridcolor='darkgray',
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         ),
-#         yaxis=dict(
-#             showgrid=False,
-#             gridcolor='darkgray',
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         )
-#     )
-    
-#     return fig
-
-
-# def cria_grafico_interpolacao_pontual_completo(
-#     tempos_lista,
-#     posicoes_previstas_lista,
-#     velocidades_previstas_lista,
-#     posicoes_reais_lista,
-#     velocidades_reais_lista,
-#     casos_info,
-#     titulo="Interpolação Pontual: Posição e Velocidade vs Tempo - Oscilador de Van der Pol"
-# ):
-#     """
-#     Cria gráfico 2D combinando posição e velocidade no tempo para interpolação pontual.
-#     Mostra trajetórias completas previstas a partir das condições iniciais.
-    
-#     Args:
-#         tempos_lista: Lista de arrays com os tempos para cada caso
-#         posicoes_previstas_lista: Lista de arrays com as posições previstas pelo MLP
-#         velocidades_previstas_lista: Lista de arrays com as velocidades previstas pelo MLP
-#         posicoes_reais_lista: Lista de arrays com as posições reais (solução RK4)
-#         velocidades_reais_lista: Lista de arrays com as velocidades reais (solução RK4)
-#         casos_info: Lista de dicionários com informações dos casos (x0, y0, cor)
-#         titulo: Título do gráfico
-        
-#     Returns:
-#         Figura Plotly
-#     """
-#     fig = go.Figure()
-    
-#     def clarear_cor(cor, fator=0.5):
-#         """Clareia uma cor hexadecimal."""
-#         cor = cor.lstrip('#')
-#         r, g, b = int(cor[0:2], 16), int(cor[2:4], 16), int(cor[4:6], 16)
-#         r = min(255, int(r + (255 - r) * fator))
-#         g = min(255, int(g + (255 - g) * fator))
-#         b = min(255, int(b + (255 - b) * fator))
-#         return f'#{r:02x}{g:02x}{b:02x}'
-    
-#     for i, (tempos, pos_prev, vel_prev, pos_real, vel_real) in enumerate(zip(
-#         tempos_lista, posicoes_previstas_lista, velocidades_previstas_lista,
-#         posicoes_reais_lista, velocidades_reais_lista
-#     )):
-#         caso = casos_info[i]
-        
-#         nome_sistema = f"x₀={caso['x0']:.2f}, y₀={caso['y0']:.2f}"
-        
-#         cor_velocidade = clarear_cor(caso['cor'], fator=0.6)
-        
-#         # posição prevista pelo MLP
-#         fig.add_trace(go.Scatter(
-#             x=tempos,
-#             y=pos_prev,
-#             mode='lines',
-#             name=f"{nome_sistema} - Posição (MLP)",
-#             line=dict(color=caso['cor'], width=2, dash='solid'),
-#             legendgroup=f"posicao_mlp_{i}",
-#             hovertemplate=(
-#                 f"<b>Posição (MLP)</b><br>" +
-#                 f"x₀ = {caso['x0']:.3f}<br>" +
-#                 f"y₀ = {caso['y0']:.3f}<br>" +
-#                 f"Tempo: %{{x:.3f}} s<br>" +
-#                 f"Posição Prevista: %{{y:.3f}}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-        
-#         # posição real (solução RK4)
-#         fig.add_trace(go.Scatter(
-#             x=tempos,
-#             y=pos_real,
-#             mode='lines',
-#             name=f"{nome_sistema} - Posição (Real)",
-#             line=dict(color=caso['cor'], width=1.5, dash='dot'),
-#             legendgroup=f"posicao_real_{i}",
-#             hovertemplate=(
-#                 f"<b>Posição (Real)</b><br>" +
-#                 f"x₀ = {caso['x0']:.3f}<br>" +
-#                 f"y₀ = {caso['y0']:.3f}<br>" +
-#                 f"Tempo: %{{x:.3f}} s<br>" +
-#                 f"Posição Real: %{{y:.3f}}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-        
-#         # velocidade prevista pelo MLP
-#         fig.add_trace(go.Scatter(
-#             x=tempos,
-#             y=vel_prev,
-#             mode='lines',
-#             name=f"{nome_sistema} - Velocidade (MLP)",
-#             line=dict(color=cor_velocidade, width=2, dash='solid'),
-#             legendgroup=f"velocidade_mlp_{i}",
-#             hovertemplate=(
-#                 f"<b>Velocidade (MLP)</b><br>" +
-#                 f"x₀ = {caso['x0']:.3f}<br>" +
-#                 f"y₀ = {caso['y0']:.3f}<br>" +
-#                 f"Tempo: %{{x:.3f}} s<br>" +
-#                 f"Velocidade Prevista: %{{y:.3f}}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-        
-#         # velocidade real (solução RK4)
-#         fig.add_trace(go.Scatter(
-#             x=tempos,
-#             y=vel_real,
-#             mode='lines',
-#             name=f"{nome_sistema} - Velocidade (Real)",
-#             line=dict(color=cor_velocidade, width=1.5, dash='dot'),
-#             legendgroup=f"velocidade_real_{i}",
-#             hovertemplate=(
-#                 f"<b>Velocidade (Real)</b><br>" +
-#                 f"x₀ = {caso['x0']:.3f}<br>" +
-#                 f"y₀ = {caso['y0']:.3f}<br>" +
-#                 f"Tempo: %{{x:.3f}} s<br>" +
-#                 f"Velocidade Real: %{{y:.3f}}<br>" +
-#                 f"<extra></extra>"
-#             )
-#         ))
-    
-#     fig.update_layout(
-#         title=dict(
-#             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>" +
-#                  f"<span style='font-size:16px; color:#555555;'>",
-#             x=0.5,
-#             y=0.95,
-#             font=dict(size=16)
-#         ),
-#         xaxis_title="Tempo (s)",
-#         yaxis_title="Estado",
-#         width=1400,
-#         height=900,
-#         legend=dict(
-#             title="Legenda",
-#             x=1.02,
-#             y=0.75,
-#             xanchor='left',
-#             yanchor='top',
-#             bgcolor='rgba(255, 255, 255, 0.9)',
-#             bordercolor='black',
-#             borderwidth=1,
-#             font=dict(size=14),
-#             itemclick="toggle",
-#             itemdoubleclick="toggleothers"
-#         ),
-#         hovermode='closest',
-#         plot_bgcolor='white',
-#         paper_bgcolor='white',
-#         margin=dict(t=150),
-#         xaxis=dict(
-#             showgrid=True,
-#             gridcolor='darkgray',
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         ),
-#         yaxis=dict(
-#             showgrid=True,
-#             gridcolor='darkgray',
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         )
-#     )
-    
-#     return fig
-
-
-# def cria_grafico_interpolacao_entre_trajetorias_espaco_fases(
-#     trajetoria1_pos,
-#     trajetoria1_vel,
-#     trajetoria2_pos,
-#     trajetoria2_vel,
-#     interpolacoes_lista,
-#     casos_info,
-#     titulo="Interpolação entre Trajetórias no Espaço de Fases - Oscilador de Van der Pol",
-#     cores_paleta=CORES_PALETA
-# ):
-#     """
-#     Cria gráfico 2D mostrando as duas trajetórias originais e as trajetórias interpoladas no espaço de fases.
-#     Trabalha com trajetórias completas previstas a partir das condições iniciais.
-#     Mostra os pontos inicial e final de cada trajetória.
-    
-#     Args:
-#         trajetoria1_pos: Array com as posições da primeira trajetória
-#         trajetoria1_vel: Array com as velocidades da primeira trajetória
-#         trajetoria2_pos: Array com as posições da segunda trajetória
-#         trajetoria2_vel: Array com as velocidades da segunda trajetória
-#         interpolacoes_lista: Lista de dicionários contendo alpha, posicoes, velocidades, x0_interp, v0_interp
-#         casos_info: Lista de dicionários com informações dos casos interpolados
-#         titulo: Título do gráfico
-#         cores_paleta: Lista de cores para as trajetórias interpoladas
-        
-#     Returns:
-#         Figura Plotly
-#     """
-    
-#     fig = go.Figure()
-    
-#     # trajetória 1 (alpha = 0)
-#     caso_info = casos_info[0] if casos_info else {}
-#     fig.add_trace(go.Scatter(
-#         x=trajetoria1_pos,
-#         y=trajetoria1_vel,
-#         mode='lines',
-#         name=f"Trajetória 1: x₀={caso_info.get('x0_1', 0):.3f}, y₀={caso_info.get('v0_1', 0):.3f}",
-#         line=dict(color='blue', width=3, dash='dash'),
-#         hovertemplate=(
-#             f"<b>Trajetória 1</b><br>" +
-#             f"x₀ = {caso_info.get('x0_1', 0):.3f}<br>" +
-#             f"y₀ = {caso_info.get('v0_1', 0):.3f}<br>" +
-#             f"Posição: %{{x:.3f}}<br>" +
-#             f"Velocidade: %{{y:.3f}}<br>" +
-#             f"<extra></extra>"
-#         )
-#     ))
-    
-#     # trajetória 2 (alpha = 1)
-#     fig.add_trace(go.Scatter(
-#         x=trajetoria2_pos,
-#         y=trajetoria2_vel,
-#         mode='lines',
-#         name=f"Trajetória 2: x₀={caso_info.get('x0_2', 0):.3f}, y₀={caso_info.get('v0_2', 0):.3f}",
-#         line=dict(color='red', width=3, dash='dash'),
-#         hovertemplate=(
-#             f"<b>Trajetória 2</b><br>" +
-#             f"x₀ = {caso_info.get('x0_2', 0):.3f}<br>" +
-#             f"y₀ = {caso_info.get('v0_2', 0):.3f}<br>" +
-#             f"Posição: %{{x:.3f}}<br>" +
-#             f"Velocidade: %{{y:.3f}}<br>" +
-#             f"<extra></extra>"
-#         )
-#     ))
-    
-#     # trajetórias interpoladas (0 < alpha < 1) - trajetórias completas
-#     n_interpolacoes = len(interpolacoes_lista)
-#     if n_interpolacoes > 0:
-#         indices_cores = np.linspace(0, len(cores_paleta) - 1, n_interpolacoes, dtype=int)
-        
-#         for i, interpolacao in enumerate(interpolacoes_lista):
-#             alpha = interpolacao['alpha']
-#             posicoes = interpolacao['posicoes']
-#             velocidades = interpolacao['velocidades']
-#             x0_interp = interpolacao['x0_interp']
-#             v0_interp = interpolacao['v0_interp']
-            
-#             cor = cores_paleta[indices_cores[i] % len(cores_paleta)]
-            
-#             # linha da trajetória interpolada
-#             fig.add_trace(go.Scatter(
-#                 x=posicoes,
-#                 y=velocidades,
-#                 mode='lines',
-#                 name=f"Trajetória Interpolada: x₀={x0_interp:.3f}, y₀={v0_interp:.3f}",
-#                 line=dict(color=cor, width=3, dash='solid'),
-#                 opacity=0.7,
-#                 hovertemplate=(
-#                     f"<b>Trajetória Interpolada</b><br>" +
-#                     f"x₀_interp = {x0_interp:.3f}<br>" +
-#                     f"y₀_interp = {v0_interp:.3f}<br>" +
-#                     f"Posição: %{{x:.3f}}<br>" +
-#                     f"Velocidade: %{{y:.3f}}<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ))
-            
-#             # ponto inicial da trajetória interpolada
-#             fig.add_trace(go.Scatter(
-#                 x=[posicoes[0]],
-#                 y=[velocidades[0]],
-#                 mode='markers',
-#                 marker=dict(
-#                     color=cor,
-#                     size=8,
-#                     symbol='circle',
-#                     line=dict(color='white', width=1)
-#                 ),
-#                 name=f"Início Trajetória Interpolada",
-#                 showlegend=False,
-#                 hovertemplate=(
-#                     f"<b>Início Trajetória Interpolada</b><br>" +
-#                     f"x₀ = {x0_interp:.3f}<br>" +
-#                     f"y₀ = {v0_interp:.3f}<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ))
-            
-#             # ponto final da trajetória interpolada
-#             fig.add_trace(go.Scatter(
-#                 x=[posicoes[-1]],
-#                 y=[velocidades[-1]],
-#                 mode='markers',
-#                 marker=dict(
-#                     color=cor,
-#                     size=8,
-#                     symbol='x',
-#                     line=dict(color='white', width=1)
-#                 ),
-#                 name=f"Fim Trajetória Interpolada",
-#                 showlegend=False,
-#                 hovertemplate=(
-#                     f"<b>Fim Trajetória Interpolada</b><br>" +
-#                     f"x_final = {posicoes[-1]:.3f}<br>" +
-#                     f"y_final = {velocidades[-1]:.3f}<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ))
-    
-#     # ponto inicial da trajetória 1
-#     fig.add_trace(go.Scatter(
-#         x=[trajetoria1_pos[0]],
-#         y=[trajetoria1_vel[0]],
-#         mode='markers',
-#         marker=dict(color='blue', size=12, symbol='circle', line=dict(color='white', width=2)),
-#         name="Início Trajetória 1",
-#         showlegend=False,
-#         hovertemplate=f"<b>Início Trajetória 1</b><br>x₀ = {caso_info.get('x0_1', 0):.3f}<br>y₀ = {caso_info.get('v0_1', 0):.3f}<br><extra></extra>"
-#     ))
-    
-#     # ponto final da trajetória 1
-#     fig.add_trace(go.Scatter(
-#         x=[trajetoria1_pos[-1]],
-#         y=[trajetoria1_vel[-1]],
-#         mode='markers',
-#         marker=dict(color='blue', size=12, symbol='x', line=dict(color='white', width=2)),
-#         name="Fim Trajetória 1",
-#         showlegend=False,
-#         hovertemplate=f"<b>Fim Trajetória 1</b><br>x_final = {trajetoria1_pos[-1]:.3f}<br>y_final = {trajetoria1_vel[-1]:.3f}<br><extra></extra>"
-#     ))
-    
-#     # ponto inicial da trajetória 2
-#     fig.add_trace(go.Scatter(
-#         x=[trajetoria2_pos[0]],
-#         y=[trajetoria2_vel[0]],
-#         mode='markers',
-#         marker=dict(color='red', size=12, symbol='circle', line=dict(color='white', width=2)),
-#         name="Início Trajetória 2",
-#         showlegend=False,
-#         hovertemplate=f"<b>Início Trajetória 2</b><br>x₀ = {caso_info.get('x0_2', 0):.3f}<br>y₀ = {caso_info.get('v0_2', 0):.3f}<br><extra></extra>"
-#     ))
-    
-#     # ponto final da trajetória 2
-#     fig.add_trace(go.Scatter(
-#         x=[trajetoria2_pos[-1]],
-#         y=[trajetoria2_vel[-1]],
-#         mode='markers',
-#         marker=dict(color='red', size=12, symbol='x', line=dict(color='white', width=2)),
-#         name="Fim Trajetória 2",
-#         showlegend=False,
-#         hovertemplate=f"<b>Fim Trajetória 2</b><br>x_final = {trajetoria2_pos[-1]:.3f}<br>y_final = {trajetoria2_vel[-1]:.3f}<br><extra></extra>"
-#     ))
-     
-#     fig.update_layout(
-#         title=dict(
-#             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>" +
-#                  f"<span style='font-size:16px; color:#555555;'>",
-#             x=0.45,
-#             y=0.92,
-#             font=dict(size=16)
-#         ),
-#         xaxis_title="Posição",
-#         yaxis_title="Velocidade",
-#         width=1400,
-#         height=1000,
-#         legend=dict(
-#             title="Legenda",
-#             x=1.00,
-#             y=0.75,
-#             xanchor='left',
-#             yanchor='middle',
-#             bgcolor='rgba(255, 255, 255, 0.95)',
-#             bordercolor='gray',
-#             borderwidth=1,
-#             font=dict(size=14),
-#             itemclick="toggle",
-#             itemdoubleclick="toggleothers"
-#         ),
-#         hovermode='closest',
-#         plot_bgcolor='white',
-#         paper_bgcolor='white',
-#         margin=dict(t=150),
-#         xaxis=dict(
-#             showgrid=False,
-#             gridcolor='darkgray',
-#             gridwidth=0.5,
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         ),
-#         yaxis=dict(
-#             showgrid=False,
-#             gridcolor='darkgray',
-#             gridwidth=0.5,
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         )
-#     )
-    
-#     return fig
-
-
-# def cria_grafico_interpolacao_trajetorias_espaco_fases(
-#     trajetoria_base_pos,
-#     trajetoria_base_vel,
-#     novas_trajetorias_lista,
-#     casos_info,
-#     titulo="Trajetória Base vs Novas Condições Iniciais no Espaço de Fases - Oscilador de Van der Pol",
-#     cores_paleta=CORES_PALETA
-# ):
-#     """
-#     Cria gráfico 2D mostrando a trajetória base e as novas trajetórias geradas a partir de diferentes condições iniciais no espaço de fases.
-#     Trabalha com trajetórias completas previstas a partir das condições iniciais.
-#     Mostra os pontos inicial e final de cada trajetória.
-    
-#     Args:
-#         trajetoria_base_pos: Array com as posições da trajetória base
-#         trajetoria_base_vel: Array com as velocidades da trajetória base
-#         novas_trajetorias_lista: Lista de dicionários contendo posicoes, velocidades, x0, v0, variacao_id
-#         casos_info: Dicionário com informações da trajetória base
-#         titulo: Título do gráfico
-#         cores_paleta: Lista de cores para as novas trajetórias
-        
-#     Returns:
-#         Figura Plotly
-#     """
-    
-#     fig = go.Figure()
-    
-#     # trajetória base
-#     caso_info = casos_info if casos_info else {}
-#     fig.add_trace(go.Scatter(
-#         x=trajetoria_base_pos,
-#         y=trajetoria_base_vel,
-#         mode='lines',
-#         name=f"Trajetória Base: x₀={caso_info.get('x0_base', 0):.3f}, y₀={caso_info.get('v0_base', 0):.3f}",
-#         line=dict(color='blue', width=3, dash='dash'),
-#         hovertemplate=(
-#             f"<b>Trajetória Base</b><br>" +
-#             f"x₀ = {caso_info.get('x0_base', 0):.3f}<br>" +
-#             f"y₀ = {caso_info.get('v0_base', 0):.3f}<br>" +
-#             f"Posição: %{{x:.3f}}<br>" +
-#             f"Velocidade: %{{y:.3f}}<br>" +
-#             f"<extra></extra>"
-#         )
-#     ))
-    
-#     # novas trajetórias - trajetórias completas
-#     n_novas = len(novas_trajetorias_lista)
-#     if n_novas > 0:
-#         indices_cores = np.linspace(0, len(cores_paleta) - 1, n_novas, dtype=int)
-        
-#         for i, trajetoria in enumerate(novas_trajetorias_lista):
-#             posicoes = trajetoria['posicoes']
-#             velocidades = trajetoria['velocidades']
-#             x0_novo = trajetoria['x0']
-#             v0_novo = trajetoria['v0']
-#             variacao_id = trajetoria.get('variacao_id', i)
-            
-#             cor = cores_paleta[indices_cores[i] % len(cores_paleta)]
-            
-#             # linha da nova trajetória
-#             fig.add_trace(go.Scatter(
-#                 x=posicoes,
-#                 y=velocidades,
-#                 mode='lines',
-#                 name=f"Trajetória Interpolada: x₀={x0_novo:.3f}, y₀={v0_novo:.3f}",
-#                 line=dict(color=cor, width=2, dash='solid'),
-#                 opacity=0.7,
-#                 hovertemplate=(
-#                     f"<b>Trajetória Interpolada</b><br>" +
-#                     f"x₀ = {x0_novo:.3f}<br>" +
-#                     f"y₀ = {v0_novo:.3f}<br>" +
-#                     f"Posição: %{{x:.3f}}<br>" +
-#                     f"Velocidade: %{{y:.3f}}<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ))
-            
-#             # ponto inicial da nova trajetória
-#             fig.add_trace(go.Scatter(
-#                 x=[posicoes[0]],
-#                 y=[velocidades[0]],
-#                 mode='markers',
-#                 marker=dict(
-#                     color=cor,
-#                     size=8,
-#                     symbol='circle',
-#                     line=dict(color='white', width=1)
-#                 ),
-#                 name=f"Início Trajetória Interpolada",
-#                 showlegend=False,
-#                 hovertemplate=(
-#                     f"<b>Início Trajetória Interpolada</b><br>" +
-#                     f"x₀ = {x0_novo:.3f}<br>" +
-#                     f"y₀ = {v0_novo:.3f}<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ))
-            
-#             # ponto final da nova trajetória
-#             fig.add_trace(go.Scatter(
-#                 x=[posicoes[-1]],
-#                 y=[velocidades[-1]],
-#                 mode='markers',
-#                 marker=dict(
-#                     color=cor,
-#                     size=8,
-#                     symbol='x',
-#                     line=dict(color='white', width=1)
-#                 ),
-#                 name=f"Fim Trajetória Interpolada",
-#                 showlegend=False,
-#                 hovertemplate=(
-#                     f"<b>Fim Trajetória Interpolada</b><br>" +
-#                     f"x_final = {posicoes[-1]:.3f}<br>" +
-#                     f"y_final = {velocidades[-1]:.3f}<br>" +
-#                     f"<extra></extra>"
-#                 )
-#             ))
-    
-#     # ponto inicial da trajetória base
-#     fig.add_trace(go.Scatter(
-#         x=[trajetoria_base_pos[0]],
-#         y=[trajetoria_base_vel[0]],
-#         mode='markers',
-#         marker=dict(color='blue', size=12, symbol='circle', line=dict(color='white', width=2)),
-#         name="Início Trajetória Base",
-#         showlegend=False,
-#         hovertemplate=f"<b>Início Trajetória Base</b><br>x₀ = {caso_info.get('x0_base', 0):.3f}<br>y₀ = {caso_info.get('v0_base', 0):.3f}<br><extra></extra>"
-#     ))
-    
-#     # ponto final da trajetória base
-#     fig.add_trace(go.Scatter(
-#         x=[trajetoria_base_pos[-1]],
-#         y=[trajetoria_base_vel[-1]],
-#         mode='markers',
-#         marker=dict(color='blue', size=12, symbol='x', line=dict(color='white', width=2)),
-#         name="Fim Trajetória Base",
-#         showlegend=False,
-#         hovertemplate=f"<b>Fim Trajetória Base</b><br>x_final = {trajetoria_base_pos[-1]:.3f}<br>y_final = {trajetoria_base_vel[-1]:.3f}<br><extra></extra>"
-#     ))
-    
-#     fig.update_layout(
-#         title=dict(
-#             text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>" +
-#                  f"<span style='font-size:16px; color:#555555;'>",
-#             x=0.45,
-#             y=0.92,
-#             font=dict(size=16)
-#         ),
-#         xaxis_title="Posição",
-#         yaxis_title="Velocidade",
-#         width=1400,
-#         height=1000,
-#         legend=dict(
-#             title="Legenda",
-#             x=1.00,
-#             y=0.75,
-#             xanchor='left',
-#             yanchor='middle',
-#             bgcolor='rgba(255, 255, 255, 0.95)',
-#             bordercolor='gray',
-#             borderwidth=1,
-#             font=dict(size=14),
-#             itemclick="toggle",
-#             itemdoubleclick="toggleothers"
-#         ),
-#         hovermode='closest',
-#         plot_bgcolor='white',
-#         paper_bgcolor='white',
-#         margin=dict(t=150),
-#         xaxis=dict(
-#             showgrid=False,
-#             gridcolor='darkgray',
-#             gridwidth=0.5,
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         ),
-#         yaxis=dict(
-#             showgrid=False,
-#             gridcolor='darkgray',
-#             gridwidth=0.5,
-#             zeroline=True,
-#             zerolinecolor='darkgray',
-#             zerolinewidth=1,
-#             title_font=dict(size=16),
-#             tickfont=dict(size=16)
-#         )
-#     )
-    
-#     return fig

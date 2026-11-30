@@ -1,6 +1,10 @@
 """
-Nodes do pipeline MLP para prever φ̃(x,y) a partir de ρ̃(x,y) na
-equação de Poisson 2D adimensional.
+Nodes do pipeline MLP para prever o potencial elétrico
+adimensional a partir da densidade de carga adimensional
+na equação de Poisson 2D.
+
+A função de custo utiliza MSE ponderado espacialmente
+por quadratura de Clenshaw-Curtis na malha GLC.
 """
 
 import os
@@ -10,12 +14,16 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.optim as optim
+
+from copy import deepcopy
 from torch.utils.data import DataLoader, TensorDataset
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import MaxAbsScaler
+from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_squared_error, r2_score
-from typing import Dict, Any, Tuple
+from typing import Dict, Any
 
 from .model import MLP
+
 from equacao_poisson.utils import (
     cria_grafico_distribuicao_max_rho,
     cria_grafico_distribuicao_max_phi,
@@ -27,302 +35,1552 @@ from equacao_poisson.utils import (
 
 
 def _device():
-    return torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+    return torch.device(
+        'cuda' if torch.cuda.is_available() else 'cpu'
+    )
 
 
 def fixa_sementes(seed: int = 42):
+
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+
     if torch.cuda.is_available():
+
         torch.cuda.manual_seed_all(seed)
+
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
-    os.environ['PYTHONHASHSEED'] = str(seed)
+
+
+def _pesos_clenshaw_curtis(N):
+
+    """
+    Calcula os pesos de quadratura de Clenshaw-Curtis
+    nos N+1 pontos GLC do intervalo [-1, 1].
+
+    Retorna os pesos bidimensionais normalizados,
+    achatados em ordenação C.
+    """
+
+    if N < 2:
+        raise ValueError("O grau espectral deve ser >= 2.")
+
+    theta = np.pi * np.arange(N + 1) / N
+
+    w = np.zeros(N + 1, dtype=np.float64)
+
+    interior = np.arange(1, N)
+
+    v = np.ones(N - 1, dtype=np.float64)
+
+    if N % 2 == 0:
+
+        w[0] = w[-1] = 1.0 / (N**2 - 1)
+
+        for k in range(1, N // 2):
+
+            v -= (
+                2.0 * np.cos(2 * k * theta[interior])
+                / (4 * k**2 - 1)
+            )
+
+        v -= (
+            np.cos(N * theta[interior])
+            / (N**2 - 1)
+        )
+
+    else:
+
+        w[0] = w[-1] = 1.0 / N**2
+
+        for k in range(1, (N + 1) // 2):
+
+            v -= (
+                2.0 * np.cos(2 * k * theta[interior])
+                / (4 * k**2 - 1)
+            )
+
+    w[interior] = 2.0 * v / N
+
+    if not np.isclose(w.sum(), 2.0):
+
+        raise ValueError(
+            "Soma inválida dos pesos de Clenshaw-Curtis."
+        )
+
+    if np.any(w <= 0):
+
+        raise ValueError(
+            "Foram encontrados pesos não positivos."
+        )
+
+    # produto tensorial dos pesos em x e y
+    pesos_2d = np.outer(w, w)
+
+    # normalização dos pesos
+    pesos_2d /= pesos_2d.sum()
+
+    return pesos_2d.ravel(order='C')
+
 
 def _centroides(distribuicoes_carga):
-    """centro_x/centro_y/amplitude representativos por carga (centróide por |A|)."""
+
     rows = []
-    for i, comps in enumerate(distribuicoes_carga['componentes']):
-        w = np.abs([c['A'] for c in comps]) + 1e-12
-        w = w / w.sum()
+
+    for row in distribuicoes_carga.itertuples():
+
+        comps = row.componentes
+
+        Q = np.array([
+
+            2 * np.pi * c['A'] * c['sx'] * c['sy']
+
+            for c in comps
+        ])
+
+        w = np.abs(Q)
+
+        if w.sum() > 0:
+
+            w /= w.sum()
+
+            centro_x = sum(
+                wi * c['cx']
+                for wi, c in zip(w, comps)
+            )
+
+            centro_y = sum(
+                wi * c['cy']
+                for wi, c in zip(w, comps)
+            )
+
+        else:
+
+            centro_x = np.nan
+            centro_y = np.nan
+
         rows.append({
-            'carga_id': i,
-            'centro_x': float(sum(wi * c['cx'] for wi, c in zip(w, comps))),
-            'centro_y': float(sum(wi * c['cy'] for wi, c in zip(w, comps))),
-            'amplitude': float(max(abs(c['A']) for c in comps)),
+
+            'carga_id': row.carga_id,
+
+            'centro_x': float(centro_x),
+            'centro_y': float(centro_y),
+
+            'amplitude': float(
+                max(abs(c['A']) for c in comps)
+            ),
+
+            'n_componentes': len(comps),
+
+            'configuracao_fisica': row.configuracao_fisica,
+
+            'carga_liquida_analitica': float(Q.sum()),
+
+            'carga_absoluta_componentes': float(
+                np.abs(Q).sum()
+            ),
         })
+
     return pd.DataFrame(rows).set_index('carga_id')
 
 
-def _split_indices(n, seed=42):
-    idx = np.random.RandomState(seed).permutation(n)
-    n_tr, n_va = int(0.7 * n), int(0.2 * n)
-    return idx[:n_tr], idx[n_tr:n_tr + n_va], idx[n_tr + n_va:]
+def _split_indices(n, seed=42, categorias=None):
+
+    idx = np.arange(n)
+
+    tr, temp = train_test_split(
+
+        idx,
+
+        test_size=0.30,
+
+        random_state=seed,
+
+        stratify=categorias,
+    )
+
+    categorias_temp = (
+
+        categorias[temp]
+
+        if categorias is not None
+
+        else None
+    )
+
+    va, te = train_test_split(
+
+        temp,
+
+        test_size=0.50,
+
+        random_state=seed,
+
+        stratify=categorias_temp,
+    )
+
+    return tr, va, te
 
 
-def prepara_dados_mlp_node(base_eletrostatica, distribuicoes_carga, parameters):
-    fixa_sementes(parameters.get('seed', 42))
+def _seleciona_10(rho_max, n_comp, categorias=None):
 
-    base = base_eletrostatica.sort_values(['carga_id', 'x_col', 'y_col'])
+    n = len(rho_max)
+
+    if n == 0:
+        return []
+
+    ordem = np.argsort(rho_max)
+
+    picks = []
+
+    if categorias is not None:
+
+        for categoria in np.unique(categorias):
+
+            indices = np.where(
+                categorias == categoria
+            )[0]
+
+            ordenados = indices[
+                np.argsort(rho_max[indices])
+            ]
+
+            picks.append(
+                int(ordenados[len(ordenados) // 2])
+            )
+
+    picks.extend([
+        int(ordem[0]),
+        int(ordem[-1]),
+    ])
+
+    for k in np.unique(n_comp):
+
+        indices = np.where(n_comp == k)[0]
+
+        picks.append(int(indices[0]))
+
+    for q in (0.2, 0.4, 0.6, 0.8):
+
+        picks.append(
+            int(ordem[int(q * (n - 1))])
+        )
+
+    picks = list(dict.fromkeys(picks))
+
+    return picks[:10]
+
+
+def prepara_dados_mlp_node(
+    base_eletrostatica,
+    distribuicoes_carga,
+    parameters
+):
+
+    seed = parameters.get('seed', 42)
+
+    fixa_sementes(seed)
+
+    N = int(parameters['solver']['N'])
+
+    pontos = (N + 1) ** 2
+
+    base = base_eletrostatica
+
+    if 'solucao_valida' in base.columns:
+
+        cargas_invalidas = base.loc[
+
+            ~base['solucao_valida'],
+
+            'carga_id'
+        ].unique()
+
+        base = base.loc[
+
+            ~base['carga_id'].isin(cargas_invalidas)
+        ]
+
+        print(
+            f"Distribuições inválidas removidas: "
+            f"{len(cargas_invalidas)}"
+        )
+
+    base = base.sort_values([
+        'carga_id',
+        'x_col',
+        'y_col'
+    ])
+
     cargas_unicas = base['carga_id'].unique()
+
     n = len(cargas_unicas)
 
-    X_raw = np.stack([
-        base.loc[base['carga_id'] == c, 'densidade_carga'].values.astype(np.float32)
-        for c in cargas_unicas
-    ])
-    y_raw = np.stack([
-        base.loc[base['carga_id'] == c, 'potencial'].values.astype(np.float32)
-        for c in cargas_unicas
-    ])
+    if n == 0:
 
-    centro = _centroides(distribuicoes_carga).loc[cargas_unicas].reset_index()
+        raise ValueError(
+            "Nenhuma distribuição válida disponível."
+        )
 
-    tr, va, te = _split_indices(n)
+    contagem = base.groupby('carga_id').size()
+
+    if not (contagem == pontos).all():
+
+        raise ValueError(
+            "Existem distribuições com malhas incompletas."
+        )
+
+    if base.duplicated([
+        'carga_id', 'x_col', 'y_col'
+    ]).any():
+
+        raise ValueError(
+            "Existem pontos espaciais duplicados."
+        )
+
+    X_raw = base['densidade_carga'].to_numpy(
+        dtype=np.float32
+    ).reshape(n, pontos, order='C')
+
+    y_raw = base['potencial'].to_numpy(
+        dtype=np.float32
+    ).reshape(n, pontos, order='C')
+
+    if not np.isfinite(X_raw).all():
+
+        raise ValueError(
+            "Densidade contém NaN ou infinito."
+        )
+
+    if not np.isfinite(y_raw).all():
+
+        raise ValueError(
+            "Potencial contém NaN ou infinito."
+        )
+
+    centro = (
+
+        _centroides(distribuicoes_carga)
+
+        .loc[cargas_unicas]
+
+        .reset_index()
+    )
+
+    categorias = centro[
+        'configuracao_fisica'
+    ].to_numpy()
+
+    tr, va, te = _split_indices(
+
+        n,
+
+        seed=seed,
+
+        categorias=categorias,
+    )
+
     X_train, y_train = X_raw[tr], y_raw[tr]
-    X_val,   y_val   = X_raw[va], y_raw[va]
-    X_test,  y_test  = X_raw[te], y_raw[te]
 
-    scaler_X, scaler_y = StandardScaler().fit(X_train), StandardScaler().fit(y_train)
-    scaler_X.scale_[scaler_X.scale_ == 0] = 1.0
-    scaler_y.scale_[scaler_y.scale_ == 0] = 1.0
+    X_val, y_val = X_raw[va], y_raw[va]
+
+    X_test, y_test = X_raw[te], y_raw[te]
+
+    # normalização sem deslocamento da origem física
+    scaler_X = MaxAbsScaler().fit(X_train)
+
+    scaler_y = MaxAbsScaler().fit(y_train)
+
+    centro['rho_max'] = np.abs(X_raw).max(axis=1)
+
+    centro['phi_max'] = np.abs(y_raw).max(axis=1)
+
+    params_train = centro.iloc[tr].reset_index(drop=True)
+
+    params_val = centro.iloc[va].reset_index(drop=True)
+
+    params_test = centro.iloc[te].reset_index(drop=True)
+
+    print("\nSeparação dos dados:")
+
+    print(f"Distribuições: {n}")
+
+    print(f"Treino: {len(tr)}")
+
+    print(f"Validação: {len(va)}")
+
+    print(f"Teste: {len(te)}")
+
+    print(f"Pontos por distribuição: {pontos}")
+
+    print("\nConfigurações físicas no treino:")
+    print(params_train['configuracao_fisica'].value_counts())
+
+    print("\nConfigurações físicas na validação:")
+    print(params_val['configuracao_fisica'].value_counts())
+
+    print("\nConfigurações físicas no teste:")
+    print(params_test['configuracao_fisica'].value_counts())
 
     return (
-        scaler_X.transform(X_train), scaler_y.transform(y_train),
-        scaler_X.transform(X_val),   scaler_y.transform(y_val),
-        scaler_X.transform(X_test),  scaler_y.transform(y_test),
-        X_raw.shape[1], y_raw.shape[1],
-        scaler_X, scaler_y,
-        cargas_unicas[tr], cargas_unicas[va], cargas_unicas[te],
-        centro.iloc[tr].reset_index(drop=True),
-        centro.iloc[va].reset_index(drop=True),
-        centro.iloc[te].reset_index(drop=True),
+
+        scaler_X.transform(X_train),
+        scaler_y.transform(y_train),
+
+        scaler_X.transform(X_val),
+        scaler_y.transform(y_val),
+
+        scaler_X.transform(X_test),
+        scaler_y.transform(y_test),
+
+        X_raw.shape[1],
+        y_raw.shape[1],
+
+        scaler_X,
+        scaler_y,
+
+        cargas_unicas[tr],
+        cargas_unicas[va],
+        cargas_unicas[te],
+
+        params_train,
+        params_val,
+        params_test,
+
         n,
     )
 
 
-def visualiza_distribuicao_max_rho_node(base_eletrostatica, distribuicoes_carga, parameters):
-    out = f"data/08_reporting/{parameters.get('exp_name','default_exp')}"
+def visualiza_distribuicao_max_rho_node(
+    base_eletrostatica,
+    distribuicoes_carga,
+    parameters
+):
+
+    out = (
+        f"data/08_reporting/"
+        f"{parameters.get('exp_name', 'default_exp')}"
+    )
+
     os.makedirs(out, exist_ok=True)
 
     base = base_eletrostatica
-    cargas = base['carga_id'].unique()
-    amps = base.groupby('carga_id')['densidade_carga'].apply(lambda s: np.max(np.abs(s))).to_dict()
 
-    tr, va, te = _split_indices(len(cargas))
+    if 'solucao_valida' in base.columns:
+
+        invalidas = base.loc[
+            ~base['solucao_valida'],
+            'carga_id'
+        ].unique()
+
+        base = base.loc[
+            ~base['carga_id'].isin(invalidas)
+        ]
+
+    cargas = np.sort(base['carga_id'].unique())
+
+    centro = _centroides(
+        distribuicoes_carga
+    ).loc[cargas]
+
+    categorias = centro[
+        'configuracao_fisica'
+    ].to_numpy()
+
+    amps = (
+
+        base.groupby('carga_id')['densidade_carga']
+
+        .apply(lambda s: np.max(np.abs(s)))
+
+        .to_dict()
+    )
+
+    tr, va, te = _split_indices(
+
+        len(cargas),
+
+        seed=parameters.get('seed', 42),
+
+        categorias=categorias,
+    )
+
     fig = cria_grafico_distribuicao_max_rho(
-        cargas_train=cargas[tr], cargas_val=cargas[va], cargas_test=cargas[te],
-        parametros_carga=_centroides(distribuicoes_carga),
+
+        cargas_train=cargas[tr],
+
+        cargas_val=cargas[va],
+
+        cargas_test=cargas[te],
+
+        parametros_carga=centro,
+
         amplitudes_carga=amps,
-        titulo="Distribuição das Amplitudes Máximas de Densidade de Carga por Conjunto",
+
+        titulo=(
+            "Distribuição das Amplitudes Máximas "
+            "de Densidade de Carga por Conjunto"
+        ),
     )
-    fig.write_html(f"{out}/distribuicao_max_rho.html")
+
+    fig.write_html(
+        f"{out}/distribuicao_max_rho.html"
+    )
 
 
-def visualiza_distribuicao_max_phi_node(base_eletrostatica, distribuicoes_carga, parameters):
-    out = f"data/08_reporting/{parameters.get('exp_name','default_exp')}"
+def visualiza_distribuicao_max_phi_node(
+    base_eletrostatica,
+    distribuicoes_carga,
+    parameters
+):
+
+    out = (
+        f"data/08_reporting/"
+        f"{parameters.get('exp_name', 'default_exp')}"
+    )
+
     os.makedirs(out, exist_ok=True)
 
     base = base_eletrostatica
-    cargas = base['carga_id'].unique()
-    amps = base.groupby('carga_id')['potencial'].apply(lambda s: np.max(np.abs(s))).to_dict()
 
-    tr, va, te = _split_indices(len(cargas))
-    fig = cria_grafico_distribuicao_max_phi(
-        cargas_train=cargas[tr], cargas_val=cargas[va], cargas_test=cargas[te],
-        parametros_carga=_centroides(distribuicoes_carga),
-        amplitudes_potencial=amps,
-        titulo="Distribuição das Amplitudes Máximas de Potencial Elétrico por Conjunto",
+    if 'solucao_valida' in base.columns:
+
+        invalidas = base.loc[
+            ~base['solucao_valida'],
+            'carga_id'
+        ].unique()
+
+        base = base.loc[
+            ~base['carga_id'].isin(invalidas)
+        ]
+
+    cargas = np.sort(base['carga_id'].unique())
+
+    centro = _centroides(
+        distribuicoes_carga
+    ).loc[cargas]
+
+    categorias = centro[
+        'configuracao_fisica'
+    ].to_numpy()
+
+    amps = (
+
+        base.groupby('carga_id')['potencial']
+
+        .apply(lambda s: np.max(np.abs(s)))
+
+        .to_dict()
     )
-    fig.write_html(f"{out}/distribuicao_max_phi.html")
+
+    tr, va, te = _split_indices(
+
+        len(cargas),
+
+        seed=parameters.get('seed', 42),
+
+        categorias=categorias,
+    )
+
+    fig = cria_grafico_distribuicao_max_phi(
+
+        cargas_train=cargas[tr],
+
+        cargas_val=cargas[va],
+
+        cargas_test=cargas[te],
+
+        parametros_carga=centro,
+
+        amplitudes_potencial=amps,
+
+        titulo=(
+            "Distribuição das Amplitudes Máximas "
+            "de Potencial Elétrico por Conjunto"
+        ),
+    )
+
+    fig.write_html(
+        f"{out}/distribuicao_max_phi.html"
+    )
 
 
-def visualiza_distribuicao_dados_separado(base_eletrostatica, distribuicoes_carga, parameters):
-    out = f"data/08_reporting/{parameters.get('exp_name','default_exp')}"
+def visualiza_distribuicao_dados_separado(
+    base_eletrostatica,
+    distribuicoes_carga,
+    parameters
+):
+
+    out = (
+        f"data/08_reporting/"
+        f"{parameters.get('exp_name', 'default_exp')}"
+    )
+
     os.makedirs(out, exist_ok=True)
 
-    base = base_eletrostatica.sort_values(['carga_id', 'x_col', 'y_col'])
+    base = base_eletrostatica
+
+    if 'solucao_valida' in base.columns:
+
+        invalidas = base.loc[
+            ~base['solucao_valida'],
+            'carga_id'
+        ].unique()
+
+        base = base.loc[
+            ~base['carga_id'].isin(invalidas)
+        ]
+
+    base = base.sort_values([
+        'carga_id',
+        'x_col',
+        'y_col'
+    ])
+
     cargas = base['carga_id'].unique()
+
     n = len(cargas)
 
-    rho_max = base.groupby('carga_id')['densidade_carga'].apply(lambda s: np.max(np.abs(s)))
-    phi_max = base.groupby('carga_id')['potencial'].apply(lambda s: np.max(np.abs(s)))
-    print(f"ρ̃ máx: min={rho_max.min():.4e}  max={rho_max.max():.4e}  med={rho_max.median():.4e}")
-    print(f"φ̃ máx: min={phi_max.min():.4e}  max={phi_max.max():.4e}  med={phi_max.median():.4e}")
+    Np1 = int(parameters['solver']['N']) + 1
 
-    tr, va, te = _split_indices(n)
-    Np1 = int(round(np.sqrt(len(base) // n)))
-    densidades = {
-        c: base.loc[base['carga_id'] == c, 'densidade_carga'].values.astype(np.float32).reshape(Np1, Np1, order='F')
-        for c in cargas
+    rho = base['densidade_carga'].to_numpy(
+        dtype=np.float32
+    ).reshape(n, Np1, Np1, order='C')
+
+    rho_max = np.abs(rho).max(axis=(1, 2))
+
+    centro = _centroides(
+        distribuicoes_carga
+    ).loc[cargas]
+
+    categorias = centro[
+        'configuracao_fisica'
+    ].to_numpy()
+
+    n_comp = centro['n_componentes'].to_numpy()
+
+    tr, va, te = _split_indices(
+
+        n,
+
+        seed=parameters.get('seed', 42),
+
+        categorias=categorias,
+    )
+
+    picks_tr = _seleciona_10(
+        rho_max[tr],
+        n_comp[tr],
+        categorias[tr]
+    )
+
+    picks_va = _seleciona_10(
+        rho_max[va],
+        n_comp[va],
+        categorias[va]
+    )
+
+    picks_te = _seleciona_10(
+        rho_max[te],
+        n_comp[te],
+        categorias[te]
+    )
+
+    indices_sel = np.concatenate([
+
+        tr[picks_tr],
+
+        va[picks_va],
+
+        te[picks_te],
+    ])
+
+    densidades_sel = {
+
+        cargas[i]: rho[i]
+
+        for i in indices_sel
     }
-    g0 = base[base['carga_id'] == cargas[0]]
-    grid_x, grid_y = g0['x'].unique(), g0['y'].unique()
+
+    g0 = base.loc[
+        base['carga_id'] == cargas[0]
+    ]
+
+    grid_x = g0['x'].unique()
+
+    grid_y = g0['y'].unique()
 
     fig = cria_grafico_distribuicao_cargas(
-        cargas_train=cargas[tr], cargas_val=cargas[va], cargas_test=cargas[te],
-        densidades_por_carga=densidades,
-        parametros_carga=_centroides(distribuicoes_carga),
-        grid_x=grid_x, grid_y=grid_y,
-        titulo="Distribuição de Densidade de Carga por Conjunto",
-    )
-    fig.write_html(f"{out}/distribuicao_cargas_conjuntos.html")
 
-def cria_modelo_mlp_node(input_dim: int, output_dim: int, parameters: Dict[str, Any]) -> nn.Module:
+        cargas_train=cargas[tr][picks_tr],
+
+        cargas_val=cargas[va][picks_va],
+
+        cargas_test=cargas[te][picks_te],
+
+        densidades_por_carga=densidades_sel,
+
+        parametros_carga=centro,
+
+        grid_x=grid_x,
+
+        grid_y=grid_y,
+
+        titulo=(
+            "Distribuição de Densidade de Carga "
+            "por Conjunto"
+        ),
+    )
+
+    fig.write_html(
+        f"{out}/distribuicao_cargas_conjuntos.html"
+    )
+
+
+def cria_modelo_mlp_node(
+    input_dim: int,
+    output_dim: int,
+    parameters: Dict[str, Any]
+) -> nn.Module:
+
     cfg = parameters.get('mlp', {})
+
     seed = parameters.get('seed', 42)
+
     fixa_sementes(seed)
 
     model = MLP(
+
         input_dim=input_dim,
-        hidden_dims=cfg.get('hidden_dims', [64, 128, 64]),
+
+        hidden_dims=cfg.get('hidden_dims', []),
+
         output_dim=output_dim,
+
         activation=cfg.get('activation', 'relu'),
+
         seed=seed,
     )
-    print(f"MLP criado | entrada={input_dim} | ocultas={cfg.get('hidden_dims', [64,128,64])} "
-          f"| saída={output_dim} | params={sum(p.numel() for p in model.parameters() if p.requires_grad)}")
+
+    n_params = sum(
+
+        p.numel()
+
+        for p in model.parameters()
+
+        if p.requires_grad
+    )
+
+    print("\nModelo criado:")
+
+    print(f"Entrada: {input_dim}")
+
+    print(f"Camadas ocultas: {cfg.get('hidden_dims', [])}")
+
+    print(f"Saída: {output_dim}")
+
+    print(f"Parâmetros treináveis: {n_params:,}")
+
     return model
 
 
-def treina_mlp_node(model, X_train, y_train, X_val, y_val, parameters):
-    cfg = parameters.get('mlp', {})
-    seed = parameters.get('seed', 42)
-    batch_size    = cfg.get('batch_size', 16)
-    epochs        = cfg.get('epochs', 500)
-    learning_rate = cfg.get('learning_rate', 0.005)
-    weight_decay  = cfg.get('weight_decay', 0.0001)
+def treina_mlp_node(
+    model,
+    X_train,
+    y_train,
+    X_val,
+    y_val,
+    scaler_y,
+    parameters
+):
 
-    out = f"data/08_reporting/{parameters.get('exp_name','default_exp')}/{parameters.get('data_version','base_01')}"
+    cfg = parameters.get('mlp', {})
+
+    seed = parameters.get('seed', 42)
+
+    fixa_sementes(seed)
+
+    batch_size = cfg.get('batch_size', 32)
+
+    epochs = cfg.get('epochs', 400)
+
+    learning_rate = cfg.get('learning_rate', 0.001)
+
+    weight_decay = cfg.get('weight_decay', 0.0)
+
+    patience = cfg.get('patience', 40)
+
+    min_delta = cfg.get('min_delta', 1e-7)
+
+    loss_type = cfg.get('loss', 'weighted_mse')
+
+    N = int(parameters['solver']['N'])
+
+    pontos = (N + 1) ** 2
+
+    out = (
+        f"data/08_reporting/"
+        f"{parameters.get('exp_name', 'default_exp')}/"
+        f"{parameters.get('data_version', 'default_v1')}"
+    )
+
     os.makedirs(out, exist_ok=True)
 
     device = _device()
+
     model = model.to(device)
 
-    def _loader(X, y, shuffle):
-        ds = TensorDataset(torch.tensor(X, dtype=torch.float32),
-                           torch.tensor(y, dtype=torch.float32))
-        return DataLoader(ds, batch_size=batch_size, shuffle=shuffle,
-                          generator=torch.Generator().manual_seed(seed) if shuffle else None)
+    if X_train.shape[1] != pontos:
 
-    train_loader, val_loader = _loader(X_train, y_train, True), _loader(X_val, y_val, False)
+        raise ValueError(
+            "Dimensão da entrada incompatível com a malha."
+        )
 
-    criterion = nn.MSELoss()
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=10, factor=0.5)
+    if y_train.shape[1] != pontos:
 
-    history = {'train_loss': [], 'val_loss': []}
+        raise ValueError(
+            "Dimensão da saída incompatível com a malha."
+        )
+
+    if len(scaler_y.scale_) != pontos:
+
+        raise ValueError(
+            "Scaler incompatível com a dimensão da saída."
+        )
+
+    # pesos espaciais
+
+    if loss_type == 'weighted_mse':
+
+        pesos = _pesos_clenshaw_curtis(N)
+
+    elif loss_type == 'mse':
+
+        # todos os pontos possuem a mesma importância.
+        pesos = np.ones(pontos) / pontos
+
+    else:
+
+        raise ValueError(
+            f"Função de custo inválida: {loss_type}"
+        )
+
+    pesos_espaciais = torch.as_tensor(
+
+        pesos,
+
+        dtype=torch.float32,
+
+        device=device,
+    )
+
+    escala_phi = torch.as_tensor(
+
+        scaler_y.scale_,
+
+        dtype=torch.float32,
+
+        device=device,
+    )
+
+    escala_global = escala_phi.max().item()
+
+    if escala_global <= 0 or not np.isfinite(escala_global):
+
+        raise ValueError(
+            "Escala global do potencial inválida."
+        )
+
+    pesos_loss = (
+
+        pesos_espaciais
+
+        * (escala_phi / escala_global).square()
+    )
+
+    print("\nConfiguração do treinamento:")
+
+    print(f"Dispositivo: {device}")
+
+    print(f"Função de custo: {loss_type}")
+
+    print(f"Grau espectral: {N}")
+
+    print(f"Pontos por distribuição: {pontos}")
+
+    print(f"Soma dos pesos espaciais: {pesos.sum():.8f}")
+
+    print(f"Peso espacial mínimo: {pesos.min():.6e}")
+
+    print(f"Peso espacial máximo: {pesos.max():.6e}")
+
+    print(f"Escala global do potencial: {escala_global:.6e}")
+
+    train_dataset = TensorDataset(
+
+        torch.as_tensor(X_train, dtype=torch.float32),
+
+        torch.as_tensor(y_train, dtype=torch.float32),
+    )
+
+    val_dataset = TensorDataset(
+
+        torch.as_tensor(X_val, dtype=torch.float32),
+
+        torch.as_tensor(y_val, dtype=torch.float32),
+    )
+
+    train_loader = DataLoader(
+
+        train_dataset,
+
+        batch_size=batch_size,
+
+        shuffle=True,
+
+        generator=torch.Generator().manual_seed(seed),
+    )
+
+    val_loader = DataLoader(
+
+        val_dataset,
+
+        batch_size=batch_size,
+
+        shuffle=False,
+    )
+
+    optimizer = optim.Adam(
+
+        model.parameters(),
+
+        lr=learning_rate,
+
+        weight_decay=weight_decay,
+    )
+
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(
+
+        optimizer,
+
+        patience=10,
+
+        factor=0.5,
+    )
+
+    history = {
+
+        'train_loss': [],
+
+        'val_loss': [],
+    }
+
+    best_val_loss = float('inf')
+
+    best_weights = None
+
+    best_epoch = 0
+
+    referencia_early_stopping = float('inf')
+
+    epochs_sem_melhoria = 0
 
     for epoch in range(epochs):
+
         model.train()
-        train_loss = sum(
-            (lambda l: (optimizer.zero_grad(), l.backward(), optimizer.step(), l.item())[-1])(
-                criterion(model(bx.to(device)), by.to(device))
-            )
-            for bx, by in train_loader
-        ) / len(train_loader)
+
+        train_loss = 0.0
+
+        for bx, by in train_loader:
+
+            bx = bx.to(device)
+
+            by = by.to(device)
+
+            optimizer.zero_grad()
+
+            pred = model(bx)
+
+            erro_quadratico = (pred - by).square()
+
+            loss = (
+
+                erro_quadratico * pesos_loss
+
+            ).sum(dim=1).mean()
+
+            if not torch.isfinite(loss):
+
+                raise RuntimeError(
+                    "Função de perda não finita."
+                )
+
+            loss.backward()
+
+            optimizer.step()
+
+            train_loss += loss.item() * bx.size(0)
+
+        train_loss /= len(train_dataset)
 
         model.eval()
+
+        val_loss = 0.0
+
         with torch.no_grad():
-            val_loss = sum(
-                criterion(model(bx.to(device)), by.to(device)).item()
-                for bx, by in val_loader
-            ) / len(val_loader)
+
+            for bx, by in val_loader:
+
+                bx = bx.to(device)
+
+                by = by.to(device)
+
+                pred = model(bx)
+
+                erro_quadratico = (pred - by).square()
+
+                loss = (
+
+                    erro_quadratico * pesos_loss
+
+                ).sum(dim=1).mean()
+
+                val_loss += loss.item() * bx.size(0)
+
+        val_loss /= len(val_dataset)
+
+        if not np.isfinite(val_loss):
+
+            raise RuntimeError(
+                "Perda de validação não finita."
+            )
 
         history['train_loss'].append(float(train_loss))
+
         history['val_loss'].append(float(val_loss))
+
         scheduler.step(val_loss)
 
-        if epoch % 10 == 0:
-            print(f"Epoch {epoch:4d} | Train {train_loss:.6f} | Val {val_loss:.6f}")
+        if val_loss < best_val_loss:
+
+            best_val_loss = val_loss
+
+            best_weights = deepcopy(model.state_dict())
+
+            best_epoch = epoch + 1
+
+        if val_loss < referencia_early_stopping - min_delta:
+
+            referencia_early_stopping = val_loss
+
+            epochs_sem_melhoria = 0
+
+        else:
+
+            epochs_sem_melhoria += 1
+
+        if (epoch + 1) % 10 == 0 or epoch == 0:
+
+            print(
+
+                f"Epoch {epoch + 1:4d} | "
+
+                f"Train {train_loss:.6e} | "
+
+                f"Val {val_loss:.6e} | "
+
+                f"LR {optimizer.param_groups[0]['lr']:.2e}"
+            )
+
+        if epochs_sem_melhoria >= patience:
+
+            print(
+                f"Early stopping na época {epoch + 1}"
+            )
+
+            break
+
+    if best_weights is not None:
+
+        model.load_state_dict(best_weights)
+
+    model = model.cpu().eval()
+
+    nome_loss = (
+
+        "MSE Ponderado Espacialmente"
+
+        if loss_type == 'weighted_mse'
+
+        else "MSE Convencional"
+    )
 
     fig = cria_grafico_historico_treinamento(
+
         history=history,
-        titulo="Evolução da Função de Custo Durante o Treinamento do MLP",
+
+        titulo=f"Evolução da Função de Custo — {nome_loss}",
     )
-    fig.write_html(f"{out}/historico_treinamento_loss.html")
-    print(f"Treino concluído | train={history['train_loss'][-1]:.6f} | val={history['val_loss'][-1]:.6f}")
+
+    fig.write_html(
+        f"{out}/historico_treinamento_loss.html"
+    )
+
+    print("\nTreinamento concluído:")
+
+    print(f"Melhor época: {best_epoch}")
+
+    print(f"Melhor loss de validação: {best_val_loss:.6e}")
+
+    print(
+        f"RMSE físico de validação ({nome_loss}): "
+        f"{np.sqrt(best_val_loss) * escala_global:.6e}"
+    )
+
     return model, history
 
 
-def avalia_metricas_mlp_node(model, X_val, y_val, X_test, y_test, scaler_y) -> Dict[str, float]:
+def avalia_metricas_mlp_node(
+    model,
+    X_val,
+    y_val,
+    X_test,
+    y_test,
+    scaler_y
+) -> Dict[str, float]:
+
     device = _device()
+
     model = model.to(device).eval()
 
-    def _pred(X):
+    metrics = {}
+
+    Np1 = int(round(np.sqrt(y_val.shape[1])))
+
+    N = Np1 - 1
+
+    if Np1**2 != y_val.shape[1]:
+
+        raise ValueError(
+            "Dimensão incompatível com uma malha quadrada."
+        )
+
+    pesos = _pesos_clenshaw_curtis(N)
+
+    for nome, X, y in (
+
+        ('val', X_val, y_val),
+
+        ('test', X_test, y_test),
+    ):
+
+        pred = []
+
         with torch.no_grad():
-            return scaler_y.inverse_transform(
-                model(torch.tensor(X, dtype=torch.float32).to(device)).cpu().numpy()
+
+            for inicio in range(0, len(X), 32):
+
+                bx = torch.as_tensor(
+
+                    X[inicio:inicio + 32],
+
+                    dtype=torch.float32,
+
+                    device=device,
+                )
+
+                pred.append(
+                    model(bx).cpu().numpy()
+                )
+
+        pred = np.concatenate(pred, axis=0)
+
+        pred = scaler_y.inverse_transform(pred)
+
+        real = scaler_y.inverse_transform(y)
+
+        pred = pred.astype(np.float64)
+
+        real = real.astype(np.float64)
+
+        erro = pred - real
+
+        metrics[f'mse_{nome}'] = float(
+
+            mean_squared_error(
+                real.ravel(),
+                pred.ravel()
+            )
+        )
+
+        metrics[f'rmse_{nome}'] = float(
+
+            np.sqrt(metrics[f'mse_{nome}'])
+        )
+
+        metrics[f'mae_{nome}'] = float(
+
+            np.mean(np.abs(erro))
+        )
+
+        metrics[f'r2_{nome}'] = float(
+
+            r2_score(
+                real.ravel(),
+                pred.ravel()
+            )
+        )
+
+        metrics[f'erro_max_{nome}'] = float(
+
+            np.abs(erro).max()
+        )
+
+        mse_ponderado = np.mean(
+
+            np.sum(
+
+                pesos * erro**2,
+
+                axis=1
+            )
+        )
+
+        metrics[f'wmse_{nome}'] = float(
+            mse_ponderado
+        )
+
+        metrics[f'wrmse_{nome}'] = float(
+
+            np.sqrt(mse_ponderado)
+        )
+
+        metrics[f'wmae_{nome}'] = float(
+
+            np.mean(
+
+                np.sum(
+                    pesos * np.abs(erro),
+                    axis=1
+                )
+            )
+        )
+
+        norma_real = np.linalg.norm(real)
+
+        metrics[f'erro_relativo_l2_{nome}'] = float(
+
+            np.linalg.norm(erro)
+
+            / max(norma_real, 1e-12)
+        )
+
+        numerador = np.sum(
+
+            pesos * erro**2
+        )
+
+        denominador = np.sum(
+
+            pesos * real**2
+        )
+
+        metrics[f'erro_relativo_l2_ponderado_{nome}'] = float(
+
+            np.sqrt(numerador)
+
+            / max(np.sqrt(denominador), 1e-12)
+        )
+
+        phi = pred.reshape(
+
+            -1, Np1, Np1,
+
+            order='C'
+        )
+
+        erro_contorno = max(
+
+            np.abs(phi[:, 0, :]).max(),
+
+            np.abs(phi[:, -1, :]).max(),
+
+            np.abs(phi[:, :, 0]).max(),
+
+            np.abs(phi[:, :, -1]).max(),
+        )
+
+        metrics[f'erro_contorno_{nome}'] = float(
+            erro_contorno
+        )
+
+        mask_nula = np.all(X == 0, axis=1)
+
+        metrics[f'n_cargas_nulas_{nome}'] = int(
+
+            mask_nula.sum()
+        )
+
+        if mask_nula.any():
+
+            metrics[f'erro_carga_nula_{nome}'] = float(
+
+                np.abs(pred[mask_nula]).max()
             )
 
-    pv, pt = _pred(X_val), _pred(X_test)
-    yv, yt = scaler_y.inverse_transform(y_val), scaler_y.inverse_transform(y_test)
+        mask_nao_nula = ~mask_nula
 
-    metrics = {
-        'rmse_val':  float(np.sqrt(mean_squared_error(yv.flatten(), pv.flatten()))),
-        'r2_val':    float(r2_score(yv.flatten(), pv.flatten())),
-        'rmse_test': float(np.sqrt(mean_squared_error(yt.flatten(), pt.flatten()))),
-        'r2_test':   float(r2_score(yt.flatten(), pt.flatten())),
-        'erro_max_val':  float(np.max(np.abs(yv - pv))),
-        'erro_max_test': float(np.max(np.abs(yt - pt))),
-    }
-    print(f"RMSE val={metrics['rmse_val']:.3e} | R² val={metrics['r2_val']:.4f} "
-          f"| RMSE test={metrics['rmse_test']:.3e} | R² test={metrics['r2_test']:.4f}")
+        if mask_nao_nula.any():
+
+            erro_nao_nulo = erro[mask_nao_nula]
+
+            metrics[f'rmse_nao_nulas_{nome}'] = float(
+
+                np.sqrt(
+
+                    np.mean(erro_nao_nulo**2)
+                )
+            )
+
+            metrics[f'wrmse_nao_nulas_{nome}'] = float(
+
+                np.sqrt(
+
+                    np.mean(
+
+                        np.sum(
+
+                            pesos * erro_nao_nulo**2,
+
+                            axis=1
+                        )
+                    )
+                )
+            )
+
+    model.cpu()
+
+    print("\nMétricas do modelo:")
+
+    for chave, valor in metrics.items():
+
+        print(f"{chave}: {valor:.6e}")
+
     return metrics
 
 
-def visualiza_previsoes_mlp_node(model, X_test, y_test, scaler_y, parameters):
-    out = f"data/08_reporting/{parameters.get('exp_name','default_exp')}/{parameters.get('data_version','base_01')}"
+def visualiza_previsoes_mlp_node(
+    model,
+    X_test,
+    y_test,
+    scaler_y,
+    parameters
+):
+
+    out = (
+        f"data/08_reporting/"
+        f"{parameters.get('exp_name', 'default_exp')}/"
+        f"{parameters.get('data_version', 'default_v1')}"
+    )
+
     os.makedirs(out, exist_ok=True)
 
     device = _device()
+
     model = model.to(device).eval()
+
+    pred = []
+
     with torch.no_grad():
-        pred = scaler_y.inverse_transform(
-            model(torch.tensor(X_test, dtype=torch.float32).to(device)).cpu().numpy()
-        )
+
+        for inicio in range(0, len(X_test), 32):
+
+            bx = torch.as_tensor(
+
+                X_test[inicio:inicio + 32],
+
+                dtype=torch.float32,
+
+                device=device,
+            )
+
+            pred.append(
+                model(bx).cpu().numpy()
+            )
+
+    pred = scaler_y.inverse_transform(
+
+        np.concatenate(pred, axis=0)
+    )
+
     y_true = scaler_y.inverse_transform(y_test)
 
+    model.cpu()
+
     fig = cria_grafico_real_previsto_mlp(
-        predictions=pred.flatten().reshape(-1, 1),
-        y_true=y_true.flatten().reshape(-1, 1),
-        titulo="Dados Reais vs Previstos",
+
+        predictions=pred.reshape(-1, 1),
+
+        y_true=y_true.reshape(-1, 1),
+
+        titulo="Potencial Elétrico Real vs Previsto",
     )
-    fig.write_html(f"{out}/real_previsto_mlp.html")
+
+    fig.write_html(
+        f"{out}/real_previsto_mlp.html"
+    )
 
 
-def visualiza_previsoes_espaco_fases_node(model, X_test, y_test, scaler_y, params_test, parameters):
-    out = f"data/08_reporting/{parameters.get('exp_name','default_exp')}/{parameters.get('data_version','default_v1')}"
+def visualiza_previsoes_espaco_fases_node(
+    model,
+    X_test,
+    y_test,
+    scaler_X,
+    scaler_y,
+    params_test,
+    parameters
+):
+
+    out = (
+        f"data/08_reporting/"
+        f"{parameters.get('exp_name', 'default_exp')}/"
+        f"{parameters.get('data_version', 'default_v1')}"
+    )
+
     os.makedirs(out, exist_ok=True)
 
-    Np1 = int(round(np.sqrt(X_test.shape[1])))
-    N = Np1 - 1
+    N = int(parameters['solver']['N'])
+
+    Np1 = N + 1
+
     dom = parameters['solver']['dominio']
 
     j = np.arange(Np1)
+
     xi = np.cos(np.pi * j / N)
-    x_grid = 0.5 * (dom['xmin'] + dom['xmax']) + 0.5 * (dom['xmax'] - dom['xmin']) * xi
-    y_grid = 0.5 * (dom['ymin'] + dom['ymax']) + 0.5 * (dom['ymax'] - dom['ymin']) * xi
+
+    x_grid = (
+
+        0.5 * (dom['xmin'] + dom['xmax'])
+
+        + 0.5 * (dom['xmax'] - dom['xmin']) * xi
+    )
+
+    y_grid = (
+
+        0.5 * (dom['ymin'] + dom['ymax'])
+
+        + 0.5 * (dom['ymax'] - dom['ymin']) * xi
+    )
+
+    rho_max = params_test['rho_max'].to_numpy()
+
+    n_comp = params_test['n_componentes'].to_numpy()
+
+    categorias = params_test[
+        'configuracao_fisica'
+    ].to_numpy()
+
+    picks = _seleciona_10(
+
+        rho_max,
+
+        n_comp,
+
+        categorias,
+    )
 
     device = _device()
-    model = model.to(device).eval()
-    with torch.no_grad():
-        pred = scaler_y.inverse_transform(
-            model(torch.tensor(X_test, dtype=torch.float32).to(device)).cpu().numpy()
-        )
-    y_true = scaler_y.inverse_transform(y_test)
 
-    def _grid(a):
-        return np.array([row.reshape(Np1, Np1, order='F') for row in a])
+    model = model.to(device).eval()
+
+    with torch.no_grad():
+
+        bx = torch.as_tensor(
+
+            X_test[picks],
+
+            dtype=torch.float32,
+
+            device=device,
+        )
+
+        pred = model(bx).cpu().numpy()
+
+    pred = scaler_y.inverse_transform(pred)
+
+    y_true = scaler_y.inverse_transform(
+        y_test[picks]
+    )
+
+    rho_original = scaler_X.inverse_transform(
+        X_test[picks]
+    )
+
+    model.cpu()
+
+    phi_pred = pred.reshape(
+
+        -1, Np1, Np1,
+
+        order='C'
+    )
+
+    phi_true = y_true.reshape(
+
+        -1, Np1, Np1,
+
+        order='C'
+    )
+
+    rho_inputs = rho_original.reshape(
+
+        -1, Np1, Np1,
+
+        order='C'
+    )
+
+    print("\nDistribuições selecionadas:")
+
+    print(
+
+        params_test.iloc[picks][[
+
+            'carga_id',
+
+            'configuracao_fisica',
+
+            'rho_max',
+
+            'n_componentes',
+        ]]
+    )
 
     fig = cria_grafico_previsoes_espaco_fases(
-        phi_pred=_grid(pred),
-        phi_true=_grid(y_true),
-        rho_inputs=_grid(X_test),
-        parametros_cargas=params_test,
+
+        phi_pred=phi_pred,
+
+        phi_true=phi_true,
+
+        rho_inputs=rho_inputs,
+
+        parametros_cargas=(
+
+            params_test.iloc[picks]
+
+            .reset_index(drop=True)
+        ),
+
         x_grid=x_grid,
+
         y_grid=y_grid,
-        titulo="Dados Reais vs Previsões do Modelo",
+
+        titulo="Potencial Elétrico Real vs Previsto",
     )
-    fig.write_html(f"{out}/previsoes_espaco_fases.html")
+
+    fig.write_html(
+        f"{out}/previsoes_espaco_fases.html"
+    )
