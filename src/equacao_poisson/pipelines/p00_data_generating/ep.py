@@ -14,6 +14,10 @@ class PoissonEletrostatico:
 
         N = int(params['N'])
         dominio = params['dominio']
+        metodo = params.get('metodo', 'fourier_dst')
+
+        dx = (dominio['xmax'] - dominio['xmin']) / N
+        dy = (dominio['ymax'] - dominio['ymin']) / N
 
         if callable(densidade_carga):
             densidade_carga = [densidade_carga]
@@ -27,9 +31,7 @@ class PoissonEletrostatico:
             condicao_contorno = [condicao_contorno] * n_cargas
 
         if len(condicao_contorno) != n_cargas:
-            raise ValueError(
-                f"BC: {len(condicao_contorno)} != cargas: {n_cargas}"
-            )
+            raise ValueError("Quantidade de condições de contorno inválida.")
 
         tolerancias = params.get('tolerancias', {})
 
@@ -58,7 +60,7 @@ class PoissonEletrostatico:
             tqdm(
                 zip(densidade_carga, condicao_contorno),
                 total=n_cargas,
-                desc="Simulações espectrais",
+                desc="Simulações espectrais Fourier",
                 unit="sim",
                 ncols=100
             )
@@ -72,6 +74,9 @@ class PoissonEletrostatico:
             x = solucao['x']
             y = solucao['y']
 
+            Xg = solucao['Xg']
+            Yg = solucao['Yg']
+
             Ex = solucao['campo_x']
             Ey = solucao['campo_y']
 
@@ -81,15 +86,11 @@ class PoissonEletrostatico:
             iteracoes = solucao['iteracoes']
             convergiu = solucao['convergiu']
 
-            if phi.shape != (N + 1, N + 1):
-                raise ValueError(
-                    f"Dimensão inválida do potencial na carga {i}."
-                )
-
-            if rho_grid.shape != phi.shape:
-                raise ValueError(
-                    f"Dimensão inválida da densidade na carga {i}."
-                )
+            if any(
+                v.shape != (N + 1, N + 1)
+                for v in (phi, rho_grid, Ex, Ey)
+            ):
+                raise ValueError(f"Dimensão inválida na carga {i}.")
 
             if not all(
                 np.isfinite(v).all()
@@ -102,92 +103,68 @@ class PoissonEletrostatico:
                     f"Solução contém NaN ou infinito na carga {i}."
                 )
 
-            ix = np.argsort(x)
-            iy = np.argsort(y)
-
-            xs = x[ix]
-            ys = y[iy]
-
-            rho_ord = rho_grid[np.ix_(ix, iy)]
-            phi_ord = phi[np.ix_(ix, iy)]
-
-            Xg, Yg = np.meshgrid(xs, ys, indexing='ij')
-
             carga_liquida = trapezoid(
-                trapezoid(rho_ord, x=ys, axis=1),
-                x=xs
+                trapezoid(rho_grid, dx=dy, axis=1),
+                dx=dx
             )
 
             carga_absoluta = trapezoid(
-                trapezoid(np.abs(rho_ord), x=ys, axis=1),
-                x=xs
+                trapezoid(np.abs(rho_grid), dx=dy, axis=1),
+                dx=dx
             )
 
             indice_neutralidade = (
                 abs(carga_liquida) / carga_absoluta
-                if carga_absoluta > eps
-                else np.nan
+                if carga_absoluta > eps else np.nan
             )
 
             dipolo_x = trapezoid(
-                trapezoid(Xg * rho_ord, x=ys, axis=1),
-                x=xs
+                trapezoid(Xg * rho_grid, dx=dy, axis=1),
+                dx=dx
             )
 
             dipolo_y = trapezoid(
-                trapezoid(Yg * rho_ord, x=ys, axis=1),
-                x=xs
+                trapezoid(Yg * rho_grid, dx=dy, axis=1),
+                dx=dx
             )
 
             dipolo_modulo = np.hypot(dipolo_x, dipolo_y)
 
             quadrupolo_xx = trapezoid(
                 trapezoid(
-                    (Xg**2 - Yg**2) * rho_ord,
-                    x=ys,
+                    (Xg**2 - Yg**2) * rho_grid,
+                    dx=dy,
                     axis=1
                 ),
-                x=xs
+                dx=dx
             )
 
             quadrupolo_yy = -quadrupolo_xx
 
             quadrupolo_xy = trapezoid(
                 trapezoid(
-                    2 * Xg * Yg * rho_ord,
-                    x=ys,
+                    2 * Xg * Yg * rho_grid,
+                    dx=dy,
                     axis=1
                 ),
-                x=xs
+                dx=dx
             )
 
             E_modulo = np.hypot(Ex, Ey)
 
             energia = 0.5 * trapezoid(
-                trapezoid(
-                    rho_ord * phi_ord,
-                    x=ys,
-                    axis=1
-                ),
-                x=xs
+                trapezoid(rho_grid * phi, dx=dy, axis=1),
+                dx=dx
             )
 
             energia_nao_linear = 0.25 * lam * trapezoid(
-                trapezoid(
-                    phi_ord**4,
-                    x=ys,
-                    axis=1
-                ),
-                x=xs
+                trapezoid(phi**4, dx=dy, axis=1),
+                dx=dx
             )
 
             energia_campo = 0.5 * trapezoid(
-                trapezoid(
-                    E_modulo[np.ix_(ix, iy)]**2,
-                    x=ys,
-                    axis=1
-                ),
-                x=xs
+                trapezoid(E_modulo**2, dx=dy, axis=1),
+                dx=dx
             )
 
             funcional_energia = (
@@ -202,9 +179,7 @@ class PoissonEletrostatico:
 
             termo_cubico_max = lam * phi_max**3
 
-            residuo_relativo = (
-                residuo_max / max(rho_max, eps)
-            )
+            residuo_relativo = residuo_max / max(rho_max, eps)
 
             solucao_valida = bool(
                 convergiu
@@ -270,8 +245,11 @@ class PoissonEletrostatico:
             d['iteracoes'] for d in diagnosticos
         ])
 
-        print(f"\nGrau espectral: {N}")
+        print(f"\nMétodo espectral: {metodo}")
+        print(f"Grau espectral: {N}")
         print(f"Dispositivo: {self.device}")
+        print(f"Espaçamento dx: {dx:.4f}")
+        print(f"Espaçamento dy: {dy:.4f}")
         print(f"Lambda: {lam:.2e}")
         print(f"Total de distribuições: {n_cargas}")
         print(f"Média de iterações: {media_iteracoes:.2f}")
@@ -292,6 +270,10 @@ class PoissonEletrostatico:
             'y': y,
             'N': N,
             'dominio': dominio,
+
+            'metodo': metodo,
+            'dx': dx,
+            'dy': dy,
 
             'lambda_nao_linear': lam,
             'media_iteracoes': float(media_iteracoes),

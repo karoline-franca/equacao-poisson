@@ -16,21 +16,14 @@ CORES_PALETA = [
     '#004D40','#880E4F','#4E342E','#263238','#B71C1C'
 ]
 
-
 def formatar_numero_pt_br(numero):
-    """Formata número no padrão brasileiro com 3 casas decimais."""
     try:
         valor = float(numero)
         return f"{valor:.3f}".replace('.', ',')
     except (ValueError, TypeError):
         return str(numero)
 
-
 def viridis_deslocado(i_carga):
-    """
-    Gera uma escala de cores baseada no Viridis, mas deslocada no espectro
-    conforme o índice da carga.
-    """
     viridis = [
         [0.0,  '#440154'],
         [0.1,  '#482777'],
@@ -55,12 +48,7 @@ def viridis_deslocado(i_carga):
 
     return escala
 
-
 def cria_grafico_2d(solucao):
-    """
-    Visualiza a densidade de carga e o potencial elétrico
-    obtidos pelo método espectral de Chebyshev.
-    """
 
     n_cargas = solucao['n_cargas']
     N = solucao['N']
@@ -309,7 +297,7 @@ def cria_grafico_2d(solucao):
                     opacity=0.35,
                 ),
 
-                name='Malha de Chebyshev',
+                name='Malha uniforme',
 
                 showlegend=False,
                 hoverinfo='skip',
@@ -615,22 +603,12 @@ def cria_grafico_2d(solucao):
 
     return fig
 
-
 def cria_grafico_distribuicao_max_rho(
     cargas_train, cargas_val, cargas_test,
     parametros_carga,
     amplitudes_carga,
     titulo="Distribuição das Amplitudes Máximas de Densidade de Carga por Conjunto"
 ):
-    """
-    Cria gráfico 2D com a distribuição espacial (centro_x, centro_y) das
-    cargas de cada conjunto (treino/validação/teste), com o marcador de cada
-    carga colorido pelo valor máximo de ρ̃ (x,y).
-
-    Uma cor fixa por conjunto (verde, azul, laranja) distingue treino,
-    validação e teste. A intensidade da cor (na escala Viridis) reflete
-    a amplitude máxima de ρ̃ (x,y) da carga.
-    """
 
     n_train = len(cargas_train)
     n_val   = len(cargas_val)
@@ -789,22 +767,12 @@ def cria_grafico_distribuicao_max_rho(
 
     return fig
 
-
 def cria_grafico_distribuicao_max_phi(
     cargas_train, cargas_val, cargas_test,
     parametros_carga,
     amplitudes_potencial,
     titulo="Distribuição das Amplitudes Máximas de Potencial Elétrico por Conjunto"
 ):
-    """
-    Cria gráfico 2D com a distribuição espacial (centro_x, centro_y) das
-    cargas de cada conjunto (treino/validação/teste), com o marcador de cada
-    carga colorido pelo valor máximo de φ̃.
-
-    Uma cor fixa por conjunto (verde, azul, laranja) distingue treino,
-    validação e teste. A intensidade da cor (na escala Viridis) reflete
-    a amplitude máxima de φ̃ (x,y) da carga.
-    """
 
     n_train = len(cargas_train)
     n_val   = len(cargas_val)
@@ -959,7 +927,6 @@ def cria_grafico_distribuicao_max_phi(
 
     return fig
 
-
 def cria_grafico_distribuicao_cargas(
     cargas_train, cargas_val, cargas_test,
     densidades_por_carga,
@@ -968,10 +935,6 @@ def cria_grafico_distribuicao_cargas(
     grid_y,
     titulo="Distribuição de ρ̃ (x,y) por Conjunto de Dados"
 ):
-    """
-    Cria gráfico com TODOS os pontos da malha de integração numérica, coloridos
-    pelo valor de ρ̃(x,y) da carga atualmente selecionada no dropdown.
-    """
 
     cargas_ids = list(densidades_por_carga.keys())
     n_cargas   = len(cargas_ids)
@@ -986,8 +949,8 @@ def cria_grafico_distribuicao_cargas(
     amin = -amax
 
     Xg, Yg = np.meshgrid(grid_x, grid_y, indexing="ij")
-    xs = Xg.ravel(order="F")
-    ys = Yg.ravel(order="F")
+    xs = Xg.ravel(order="C")
+    ys = Yg.ravel(order="C")
 
     set_train = set(cargas_train.tolist() if hasattr(cargas_train, 'tolist') else list(cargas_train))
     set_val   = set(cargas_val.tolist()   if hasattr(cargas_val,   'tolist') else list(cargas_val))
@@ -1006,7 +969,7 @@ def cria_grafico_distribuicao_cargas(
 
     for i_carga, carga_id in enumerate(cargas_ids):
         rho2d = densidades_por_carga[carga_id]
-        zs = rho2d.ravel(order="F")
+        zs = rho2d.ravel(order="C")
         visivel = (i_carga == 0)
         conjunto = _conjunto_de(carga_id)
 
@@ -1109,15 +1072,10 @@ def cria_grafico_distribuicao_cargas(
 
     return fig
 
-
 def cria_grafico_historico_treinamento(
     history: Dict,
     titulo: str = "Evolução da Função de Custo Durante o Treinamento"
 ) -> go.Figure:
-    """
-    Cria gráfico da evolução das funções de custo de treino e validação ao
-    longo das épocas (loss em escala).
-    """
 
     epochs = list(range(1, len(history['train_loss']) + 1))
 
@@ -1203,7 +1161,6 @@ def cria_grafico_historico_treinamento(
     )
 
     return fig
-
 
 def cria_grafico_previsoes_espaco_fases(
     phi_pred,
@@ -1457,7 +1414,6 @@ def cria_grafico_previsoes_espaco_fases(
 
     return fig
 
-
 def cria_grafico_real_previsto_mlp(
     predictions,
     y_true,
@@ -1502,8 +1458,8 @@ def cria_grafico_real_previsto_mlp(
         w = np.asarray(pesos_espaciais, dtype=float).ravel()
 
         if (
-            y_true.ndim != 2
-            or w.size != y_true.shape[1]
+            w.size == 0
+            or y_true.size % w.size != 0
             or not np.isfinite(w).all()
             or np.any(w < 0)
             or w.sum() <= 0
@@ -1513,7 +1469,7 @@ def cria_grafico_real_previsto_mlp(
         wrmse = np.sqrt(
             np.mean(
                 np.sum(
-                    (predictions - y_true)**2 * (w / w.sum()),
+                    (predictions - y_true).reshape(-1, w.size)**2 * (w / w.sum()),
                     axis=1
                 )
             )

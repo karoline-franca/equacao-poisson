@@ -104,7 +104,6 @@ def le_distribuicao_carga_node(parameters):
             "cargas positivas e negativas."
         )
 
-    # evita amplitudes iniciais próximas de zero
     amplitude_min = 0.05 * amplitude_max
 
     registros = []
@@ -413,6 +412,9 @@ def executa_simulacao_espectral_node(distribuicoes_carga, parameters):
 
     metadados = {
         'dispositivo': device,
+        'metodo': solucao['metodo'],
+        'dx': solucao['dx'],
+        'dy': solucao['dy'],
         'N': params_solver['N'],
         'n_cargas': len(distribuicoes_carga),
         'dominio': dom,
@@ -682,6 +684,15 @@ def cria_visualizacoes_node(
 
         if idx not in picks:
             picks.append(idx)
+
+    nulas = [i for i in picks if rho_max[i] == 0]
+    picks = [i for i in picks if i not in nulas[1:]]
+
+    for i in ordem:
+        if len(picks) >= 10:
+            break
+        if i not in picks and rho_max[i] > 0:
+            picks.append(int(i))
 
     picks = picks[:10]
 

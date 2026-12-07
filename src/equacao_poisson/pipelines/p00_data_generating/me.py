@@ -1,10 +1,11 @@
 """
-Solver pseudo-espectral Galerkin-Colocação (Chebyshev) para
+Solver pseudo-espectral Galerkin-Colocação (Fourier) para
 ∇²φ̃ - λφ̃³ = -ρ̃ em Ω, φ̃ = g̃ em ∂Ω, adimensional.
 """
 
 import numpy as np
-from scipy.linalg import lu_factor, lu_solve, solve
+from scipy.linalg import solve
+from scipy.fft import dstn, idstn
 
 
 class PoissonSpectral2D:
@@ -13,53 +14,36 @@ class PoissonSpectral2D:
         self.device = device
         self.cache = None
 
-    def _D2(self, N, a, b):
-        """Matrizes de 1ª e 2ª derivadas espectrais em [a,b]."""
-
-        j = np.arange(N + 1)
-        xi = np.cos(np.pi * j / N)
-
-        c = np.ones(N + 1)
-        c[0] = c[-1] = 2.0
-        c *= (-1.0) ** j
-
-        X = np.tile(xi, (N + 1, 1)).T
-        dX = X - X.T
-
-        D = np.outer(c, 1.0 / c) / (
-            dX + np.eye(N + 1)
-        )
-
-        D -= np.diag(D.sum(axis=1))
-        D *= 2.0 / (b - a)
-
-        return xi, D, D @ D
-
     def solve(self, densidade_carga, condicao_contorno, params):
 
         N = int(params['N'])
         d = params['dominio']
 
-        # Parâmetros da não linearidade
+        metodo = params.get('metodo', 'fourier_dst')
+
         cfg = params.get('nao_linearidade', {})
 
         lam = float(cfg.get('lambda', 0.0))
         max_iteracoes = int(cfg.get('max_iteracoes', 50))
         tolerancia = float(cfg.get('tolerancia', 1e-8))
 
-        if N < 2:
-            raise ValueError("O grau espectral N deve ser >= 2.")
+        Lx = d['xmax'] - d['xmin']
+        Ly = d['ymax'] - d['ymin']
 
-        if d['xmin'] >= d['xmax']:
-            raise ValueError("Domínio inválido no eixo x.")
+        if metodo != 'fourier_dst':
+            raise ValueError("Método espectral inválido.")
 
-        if d['ymin'] >= d['ymax']:
-            raise ValueError("Domínio inválido no eixo y.")
+        if N < 2 or Lx <= 0 or Ly <= 0:
+            raise ValueError("Malha ou domínio inválido.")
 
         if not np.isfinite(lam) or lam < 0:
             raise ValueError("Lambda deve ser finito e >= 0.")
 
-        if max_iteracoes < 1 or tolerancia <= 0:
+        if (
+            max_iteracoes < 1
+            or not np.isfinite(tolerancia)
+            or tolerancia <= 0
+        ):
             raise ValueError("Parâmetros de convergência inválidos.")
 
         chave = (
@@ -70,35 +54,46 @@ class PoissonSpectral2D:
             d['ymax']
         )
 
-        # Construção e armazenamento das matrizes espectrais
         if self.cache is None or self.cache['chave'] != chave:
 
-            xi_x, Dx, D2x = self._D2(
-                N, d['xmin'], d['xmax']
-            )
-
-            xi_y, Dy, D2y = self._D2(
-                N, d['ymin'], d['ymax']
-            )
-
-            x = (
-                0.5 * (d['xmin'] + d['xmax'])
-                + 0.5 * (d['xmax'] - d['xmin']) * xi_x
-            )
-
-            y = (
-                0.5 * (d['ymin'] + d['ymax'])
-                + 0.5 * (d['ymax'] - d['ymin']) * xi_y
-            )
+            x = np.linspace(d['xmin'], d['xmax'], N + 1)
+            y = np.linspace(d['ymin'], d['ymax'], N + 1)
 
             Xg, Yg = np.meshgrid(x, y, indexing="ij")
 
-            I = np.eye(N + 1)
+            j = np.arange(1, N)
+            k = np.arange(1, N)
+
+            S = np.sqrt(2.0 / N) * np.sin(
+                np.pi * np.outer(j, k) / N
+            )
+
+            kx = np.pi * k / Lx
+            ky = np.pi * k / Ly
+
+            D2x = -(S * kx**2) @ S.T
+            D2y = -(S * ky**2) @ S.T
+
+            I = np.eye(N - 1)
 
             A = (
                 np.kron(I, D2x)
                 + np.kron(D2y, I)
             )
+
+            autovalores = (
+                kx[:, None]**2
+                + ky[None, :]**2
+            )
+
+            pontos = np.arange(N + 1)
+
+            C = np.sqrt(2.0 / N) * np.cos(
+                np.pi * np.outer(pontos, k) / N
+            )
+
+            Dx = (C * kx) @ S.T
+            Dy = (C * ky) @ S.T
 
             mask_bc = np.zeros(
                 (N + 1, N + 1),
@@ -107,15 +102,6 @@ class PoissonSpectral2D:
 
             mask_bc[[0, -1], :] = True
             mask_bc[:, [0, -1]] = True
-
-            idx_bc = mask_bc.ravel(order="F")
-            idx_interior = np.flatnonzero(~idx_bc)
-
-            # Condições de contorno de Dirichlet
-            A[idx_bc, :] = 0.0
-            A[idx_bc, idx_bc] = 1.0
-
-            lu, piv = lu_factor(A)
 
             self.cache = {
                 'chave': chave,
@@ -127,18 +113,17 @@ class PoissonSpectral2D:
                 'Dy': Dy,
                 'D2x': D2x,
                 'D2y': D2y,
-                'mask_bc': mask_bc,
-                'idx_bc': idx_bc,
-                'idx_interior': idx_interior,
                 'A': A,
-                'lu': lu,
-                'piv': piv,
+                'autovalores': autovalores,
+                'mask_bc': mask_bc,
             }
 
             print(
-                f"Matrizes espectrais construídas | "
+                f"Método espectral Fourier DST | "
                 f"N = {N} | "
-                f"Pontos = {(N + 1)**2}"
+                f"Pontos = {(N + 1)**2} | "
+                f"dx = {Lx / N:.4f} | "
+                f"dy = {Ly / N:.4f}"
             )
 
         x = self.cache['x']
@@ -153,24 +138,17 @@ class PoissonSpectral2D:
         D2x = self.cache['D2x']
         D2y = self.cache['D2y']
 
-        mask_bc = self.cache['mask_bc']
-        idx_bc = self.cache['idx_bc']
-        idx_interior = self.cache['idx_interior']
-
         A = self.cache['A']
-        lu = self.cache['lu']
-        piv = self.cache['piv']
+        autovalores = self.cache['autovalores']
+        mask_bc = self.cache['mask_bc']
 
-        # Densidade de carga
         rho = np.asarray(
             densidade_carga(Xg, Yg),
             dtype=np.float64
         )
 
         if rho.shape != Xg.shape:
-            raise ValueError(
-                "Dimensão inválida da densidade de carga."
-            )
+            raise ValueError("Dimensão inválida da densidade.")
 
         g = np.broadcast_to(
             np.asarray(
@@ -181,46 +159,47 @@ class PoissonSpectral2D:
         )
 
         if not np.isfinite(rho).all():
-            raise ValueError(
-                "Densidade de carga contém NaN ou infinito."
-            )
+            raise ValueError("Densidade contém NaN ou infinito.")
 
         if not np.isfinite(g).all():
+            raise ValueError("Contorno contém NaN ou infinito.")
+
+        if np.any(g[mask_bc] != 0):
             raise ValueError(
-                "Condição de contorno contém NaN ou infinito."
+                "Fourier DST exige contorno de Dirichlet homogêneo."
             )
 
-        rhs = -rho.ravel(order="F").copy()
-        g_flat = g.ravel(order="F")
+        rho_int = rho[1:-1, 1:-1]
 
-        rhs[idx_bc] = g_flat[idx_bc]
+        rho_hat = dstn(
+            rho_int,
+            type=1,
+            norm='ortho'
+        )
 
-        # Solução espectral linear: estimativa inicial
-        phi_flat = lu_solve((lu, piv), rhs)
+        phi_int = idstn(
+            rho_hat / autovalores,
+            type=1,
+            norm='ortho'
+        )
+
+        phi_flat = phi_int.ravel(order="F")
+        rhs = -rho_int.ravel(order="F")
 
         iteracoes = 0
         convergiu = True
 
-        # Resolução não linear por Newton-Raphson
         if lam > 0:
 
             convergiu = False
 
             for k in range(max_iteracoes + 1):
 
-                # Resíduo: F(phi) = A*phi - lambda*phi³ - rhs
-                F = A @ phi_flat - rhs
-
-                F[idx_interior] -= (
-                    lam * phi_flat[idx_interior]**3
-                )
+                F = A @ phi_flat - lam * phi_flat**3 - rhs
 
                 if not np.isfinite(F).all():
-                    raise RuntimeError(
-                        "Resíduo não linear contém NaN ou infinito."
-                    )
+                    raise RuntimeError("Resíduo não linear inválido.")
 
-                # Critério de convergência
                 if np.max(np.abs(F)) <= tolerancia:
                     convergiu = True
                     break
@@ -228,21 +207,16 @@ class PoissonSpectral2D:
                 if k == max_iteracoes:
                     break
 
-                # Jacobiana: J = A - 3*lambda*diag(phi²)
                 J = A.copy()
 
-                J[idx_interior, idx_interior] -= (
-                    3.0 * lam * phi_flat[idx_interior]**2
+                J[np.diag_indices_from(J)] -= (
+                    3.0 * lam * phi_flat**2
                 )
 
-                # Correção de Newton-Raphson
-                delta = solve(J, -F)
+                delta = solve(J, -F, assume_a='sym')
 
                 phi_flat += delta
                 iteracoes += 1
-
-                # Preservação das condições de contorno
-                phi_flat[idx_bc] = g_flat[idx_bc]
 
             if not convergiu:
                 raise RuntimeError(
@@ -252,36 +226,35 @@ class PoissonSpectral2D:
                     f"Resíduo = {np.max(np.abs(F)):.2e}"
                 )
 
-        phi = phi_flat.reshape(
-            (N + 1, N + 1),
+        phi_int = phi_flat.reshape(
+            (N - 1, N - 1),
             order="F"
         )
 
-        if not np.isfinite(phi).all():
-            raise ValueError(
-                "Potencial contém NaN ou infinito."
-            )
+        phi = np.zeros_like(rho)
+        phi[1:-1, 1:-1] = phi_int
 
-        # Laplaciano espectral
+        if not np.isfinite(phi).all():
+            raise ValueError("Potencial contém NaN ou infinito.")
+
         laplaciano_phi = (
-            D2x @ phi
-            + phi @ D2y.T
+            D2x @ phi_int
+            + phi_int @ D2y.T
         )
 
-        # Resíduo da equação de Poisson semilinear
         residuo_grid = (
             laplaciano_phi
-            - lam * phi**3
-            + rho
+            - lam * phi_int**3
+            + rho_int
         )
 
-        residuo = np.max(
-            np.abs(residuo_grid[~mask_bc])
-        )
+        residuo = np.max(np.abs(residuo_grid))
 
-        # Campo elétrico
-        Ex = -(Dx @ phi)
-        Ey = -(phi @ Dy.T)
+        Ex = np.zeros_like(phi)
+        Ey = np.zeros_like(phi)
+
+        Ex[:, 1:-1] = -(Dx @ phi_int)
+        Ey[1:-1, :] = -(phi_int @ Dy.T)
 
         erro_contorno = np.max(
             np.abs(phi[mask_bc] - g[mask_bc])
