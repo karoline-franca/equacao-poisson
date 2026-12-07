@@ -1,9 +1,3 @@
-"""
-Nodes do pipeline MLP para prever o potencial elétrico
-adimensional a partir da densidade de carga adimensional
-na equação de Poisson 2D.
-"""
-
 import os
 import random
 import numpy as np
@@ -47,19 +41,22 @@ def fixa_sementes(seed: int = 42):
         torch.backends.cudnn.benchmark = False
 
 
-def _pesos_trapezios(N):
+def _pesos_trapezios(N, n_campos=2):
     if N < 2:
         raise ValueError("O grau espectral deve ser >= 2.")
     w = np.ones(N + 1, dtype=np.float64)
     w[0] = w[-1] = 0.5
     pesos = np.outer(w, w)
-    return (pesos / pesos.sum()).ravel(order='C')
+    return np.tile((pesos / pesos.sum()).ravel(order='C'), n_campos) / n_campos
 
 
 def _centroides(distribuicoes_carga):
     rows = []
-    for row in distribuicoes_carga.itertuples():
-        comps = row.componentes
+    for carga_id, grupo in distribuicoes_carga.sort_values(['carga_id', 'campo_id']).groupby('carga_id'):
+        if grupo['campo_id'].tolist() != [0, 1]:
+            raise ValueError(f"Campos inválidos no sistema {carga_id}.")
+        comps = [c for componentes in grupo['componentes'] for c in componentes]
+        categorias = grupo['configuracao_fisica'].tolist()
         Q = np.array([
             2 * np.pi * c['A'] * c['sx'] * c['sy']
             for c in comps
@@ -79,14 +76,19 @@ def _centroides(distribuicoes_carga):
             centro_x = np.nan
             centro_y = np.nan
         rows.append({
-            'carga_id': row.carga_id,
+            'carga_id': carga_id,
             'centro_x': float(centro_x),
             'centro_y': float(centro_y),
             'amplitude': float(
                 max(abs(c['A']) for c in comps)
             ),
             'n_componentes': len(comps),
-            'configuracao_fisica': row.configuracao_fisica,
+            'configuracao_fisica': ' | '.join(categorias),
+            'configuracao_estrato': categorias[0],
+            'configuracao_campo_1': categorias[0],
+            'configuracao_campo_2': categorias[1],
+            'n_componentes_campo_1': len(grupo.iloc[0]['componentes']),
+            'n_componentes_campo_2': len(grupo.iloc[1]['componentes']),
             'carga_liquida_analitica': float(Q.sum()),
             'carga_absoluta_componentes': float(
                 np.abs(Q).sum()
@@ -157,7 +159,7 @@ def prepara_dados_mlp_node(
     seed = parameters.get('seed', 42)
     fixa_sementes(seed)
     N = int(parameters['solver']['N'])
-    pontos = (N + 1) ** 2
+    pontos = 2 * (N + 1) ** 2
     base = base_eletrostatica
     if 'solucao_valida' in base.columns:
         cargas_invalidas = base.loc[
@@ -173,6 +175,7 @@ def prepara_dados_mlp_node(
         )
     base = base.sort_values([
         'carga_id',
+        'campo_id',
         'x_col',
         'y_col'
     ])
@@ -182,13 +185,15 @@ def prepara_dados_mlp_node(
         raise ValueError(
             "Nenhuma distribuição válida disponível."
         )
+    if not base['campo_id'].isin([0, 1]).all() or not base['x_col'].isin(range(N + 1)).all() or not base['y_col'].isin(range(N + 1)).all():
+        raise ValueError('Índices de campo ou malha inválidos.')
     contagem = base.groupby('carga_id').size()
     if not (contagem == pontos).all():
         raise ValueError(
             "Existem distribuições com malhas incompletas."
         )
     if base.duplicated([
-        'carga_id', 'x_col', 'y_col'
+        'carga_id', 'campo_id', 'x_col', 'y_col'
     ]).any():
         raise ValueError(
             "Existem pontos espaciais duplicados."
@@ -213,7 +218,7 @@ def prepara_dados_mlp_node(
         .reset_index()
     )
     categorias = centro[
-        'configuracao_fisica'
+        'configuracao_estrato'
     ].to_numpy()
     tr, va, te = _split_indices(
         n,
@@ -270,7 +275,8 @@ def visualiza_distribuicao_max_rho_node(
 ):
     out = (
         f"data/08_reporting/"
-        f"{parameters.get('exp_name', 'default_exp')}"
+        f"{parameters.get('exp_name', 'default_exp')}/"
+        f"{parameters.get('data_version', 'default_v1')}"
     )
     os.makedirs(out, exist_ok=True)
     base = base_eletrostatica
@@ -287,7 +293,7 @@ def visualiza_distribuicao_max_rho_node(
         distribuicoes_carga
     ).loc[cargas]
     categorias = centro[
-        'configuracao_fisica'
+        'configuracao_estrato'
     ].to_numpy()
     amps = (
         base.groupby('carga_id')['densidade_carga']
@@ -299,20 +305,25 @@ def visualiza_distribuicao_max_rho_node(
         seed=parameters.get('seed', 42),
         categorias=categorias,
     )
-    fig = cria_grafico_distribuicao_max_rho(
-        cargas_train=cargas[tr],
-        cargas_val=cargas[va],
-        cargas_test=cargas[te],
-        parametros_carga=centro,
-        amplitudes_carga=amps,
-        titulo=(
-            "Distribuição das Amplitudes Máximas "
-            "de Densidade de Carga por Conjunto"
-        ),
-    )
-    fig.write_html(
-        f"{out}/distribuicao_max_rho.html"
-    )
+    for campo in range(2):
+        dados_campo = distribuicoes_carga.loc[distribuicoes_carga['campo_id'] == campo].set_index('carga_id').loc[cargas]
+        centro_campo = centro.copy()
+        centro_campo['componentes'] = dados_campo['componentes']
+        amps_campo = base.loc[base['campo_id'] == campo].groupby('carga_id')['densidade_carga'].apply(lambda v: np.abs(v).max()).to_dict()
+        fig = cria_grafico_distribuicao_max_rho(
+            cargas_train=cargas[tr],
+            cargas_val=cargas[va],
+            cargas_test=cargas[te],
+            parametros_carga=centro_campo,
+            amplitudes_carga=amps_campo,
+            titulo=(
+                "Distribuição das Amplitudes Máximas "
+                "de Densidade de Carga por Conjunto"
+            ),
+        )
+        fig.write_html(
+            f"{out}/distribuicao_max_rho_campo_{campo+1}.html"
+        )
 
 
 def visualiza_distribuicao_max_phi_node(
@@ -322,7 +333,8 @@ def visualiza_distribuicao_max_phi_node(
 ):
     out = (
         f"data/08_reporting/"
-        f"{parameters.get('exp_name', 'default_exp')}"
+        f"{parameters.get('exp_name', 'default_exp')}/"
+        f"{parameters.get('data_version', 'default_v1')}"
     )
     os.makedirs(out, exist_ok=True)
     base = base_eletrostatica
@@ -339,7 +351,7 @@ def visualiza_distribuicao_max_phi_node(
         distribuicoes_carga
     ).loc[cargas]
     categorias = centro[
-        'configuracao_fisica'
+        'configuracao_estrato'
     ].to_numpy()
     amps = (
         base.groupby('carga_id')['potencial']
@@ -351,20 +363,25 @@ def visualiza_distribuicao_max_phi_node(
         seed=parameters.get('seed', 42),
         categorias=categorias,
     )
-    fig = cria_grafico_distribuicao_max_phi(
-        cargas_train=cargas[tr],
-        cargas_val=cargas[va],
-        cargas_test=cargas[te],
-        parametros_carga=centro,
-        amplitudes_potencial=amps,
-        titulo=(
-            "Distribuição das Amplitudes Máximas "
-            "de Potencial Elétrico por Conjunto"
-        ),
-    )
-    fig.write_html(
-        f"{out}/distribuicao_max_phi.html"
-    )
+    for campo in range(2):
+        dados_campo = distribuicoes_carga.loc[distribuicoes_carga['campo_id'] == campo].set_index('carga_id').loc[cargas]
+        centro_campo = centro.copy()
+        centro_campo['componentes'] = dados_campo['componentes']
+        amps_campo = base.loc[base['campo_id'] == campo].groupby('carga_id')['potencial'].apply(lambda v: np.abs(v).max()).to_dict()
+        fig = cria_grafico_distribuicao_max_phi(
+            cargas_train=cargas[tr],
+            cargas_val=cargas[va],
+            cargas_test=cargas[te],
+            parametros_carga=centro_campo,
+            amplitudes_potencial=amps_campo,
+            titulo=(
+                "Distribuição das Amplitudes Máximas "
+                "de Potencial Elétrico por Conjunto"
+            ),
+        )
+        fig.write_html(
+            f"{out}/distribuicao_max_phi_campo_{campo+1}.html"
+        )
 
 
 def visualiza_distribuicao_dados_separado(
@@ -374,7 +391,8 @@ def visualiza_distribuicao_dados_separado(
 ):
     out = (
         f"data/08_reporting/"
-        f"{parameters.get('exp_name', 'default_exp')}"
+        f"{parameters.get('exp_name', 'default_exp')}/"
+        f"{parameters.get('data_version', 'default_v1')}"
     )
     os.makedirs(out, exist_ok=True)
     base = base_eletrostatica
@@ -388,6 +406,7 @@ def visualiza_distribuicao_dados_separado(
         ]
     base = base.sort_values([
         'carga_id',
+        'campo_id',
         'x_col',
         'y_col'
     ])
@@ -396,13 +415,13 @@ def visualiza_distribuicao_dados_separado(
     Np1 = int(parameters['solver']['N']) + 1
     rho = base['densidade_carga'].to_numpy(
         dtype=np.float32
-    ).reshape(n, Np1, Np1, order='C')
-    rho_max = np.abs(rho).max(axis=(1, 2))
+    ).reshape(n, 2, Np1, Np1, order='C')
+    rho_max = np.abs(rho).max(axis=(1, 2, 3))
     centro = _centroides(
         distribuicoes_carga
     ).loc[cargas]
     categorias = centro[
-        'configuracao_fisica'
+        'configuracao_estrato'
     ].to_numpy()
     n_comp = centro['n_componentes'].to_numpy()
     tr, va, te = _split_indices(
@@ -439,22 +458,25 @@ def visualiza_distribuicao_dados_separado(
     ]
     grid_x = g0['x'].unique()
     grid_y = g0['y'].unique()
-    fig = cria_grafico_distribuicao_cargas(
-        cargas_train=cargas[tr][picks_tr],
-        cargas_val=cargas[va][picks_va],
-        cargas_test=cargas[te][picks_te],
-        densidades_por_carga=densidades_sel,
-        parametros_carga=centro,
-        grid_x=grid_x,
-        grid_y=grid_y,
-        titulo=(
-            "Distribuição de Densidade de Carga "
-            "por Conjunto"
-        ),
-    )
-    fig.write_html(
-        f"{out}/distribuicao_cargas_conjuntos.html"
-    )
+    for campo in range(2):
+        centro_campo = centro.copy()
+        centro_campo['componentes'] = distribuicoes_carga.loc[distribuicoes_carga['campo_id'] == campo].set_index('carga_id')['componentes']
+        fig = cria_grafico_distribuicao_cargas(
+            cargas_train=cargas[tr][picks_tr],
+            cargas_val=cargas[va][picks_va],
+            cargas_test=cargas[te][picks_te],
+            densidades_por_carga={k: v[campo] for k, v in densidades_sel.items()},
+            parametros_carga=centro_campo,
+            grid_x=grid_x,
+            grid_y=grid_y,
+            titulo=(
+                "Distribuição de Densidade de Carga "
+                "por Conjunto"
+            ),
+        )
+        fig.write_html(
+            f"{out}/distribuicao_cargas_conjuntos_campo_{campo+1}.html"
+        )
 
 
 def cria_modelo_mlp_node(
@@ -505,7 +527,7 @@ def treina_mlp_node(
     min_delta = cfg.get('min_delta', 1e-7)
     loss_type = cfg.get('loss', 'weighted_mse')
     N = int(parameters['solver']['N'])
-    pontos = (N + 1) ** 2
+    pontos = 2 * (N + 1) ** 2
     out = (
         f"data/08_reporting/"
         f"{parameters.get('exp_name', 'default_exp')}/"
@@ -697,9 +719,9 @@ def avalia_metricas_mlp_node(
     device = _device()
     model = model.to(device).eval()
     metrics = {}
-    Np1 = int(round(np.sqrt(y_val.shape[1])))
+    Np1 = int(round(np.sqrt(y_val.shape[1] / 2)))
     N = Np1 - 1
-    if Np1**2 != y_val.shape[1]:
+    if 2 * Np1**2 != y_val.shape[1]:
         raise ValueError(
             "Dimensão incompatível com uma malha quadrada."
         )
@@ -794,6 +816,28 @@ def avalia_metricas_mlp_node(
         metrics[f'erro_contorno_{nome}'] = float(
             erro_contorno
         )
+        for campo in range(2):
+            fatia = slice(campo * Np1**2, (campo + 1) * Np1**2)
+            e = erro[:, fatia]
+            r = real[:, fatia]
+            p = pred[:, fatia]
+            w = _pesos_trapezios(N, 1)
+            sufixo = f'{nome}_campo_{campo+1}'
+            metrics[f'mse_{sufixo}'] = float(np.mean(e**2))
+            metrics[f'rmse_{sufixo}'] = float(np.sqrt(np.mean(e**2)))
+            metrics[f'mae_{sufixo}'] = float(np.mean(np.abs(e)))
+            metrics[f'r2_{sufixo}'] = float(r2_score(r.ravel(), p.ravel()))
+            metrics[f'wrmse_{sufixo}'] = float(np.sqrt(np.mean(np.sum(w * e**2, axis=1))))
+            metrics[f'erro_relativo_l2_{sufixo}'] = float(np.linalg.norm(e) / max(np.linalg.norm(r), 1e-12))
+            campo_grid = p.reshape(-1, Np1, Np1)
+            metrics[f'erro_contorno_{sufixo}'] = float(max(
+                np.abs(campo_grid[:, [0, -1], :]).max(),
+                np.abs(campo_grid[:, :, [0, -1]]).max()
+            ))
+            mask_induzido = np.all(X[:, fatia] == 0, axis=1) & np.any(X != 0, axis=1)
+            metrics[f'n_campos_induzidos_{sufixo}'] = int(mask_induzido.sum())
+            if mask_induzido.any():
+                metrics[f'rmse_campos_induzidos_{sufixo}'] = float(np.sqrt(np.mean(e[mask_induzido]**2)))
         mask_nula = np.all(X == 0, axis=1)
         metrics[f'n_cargas_nulas_{nome}'] = int(
             mask_nula.sum()
@@ -867,6 +911,18 @@ def visualiza_previsoes_mlp_node(
     fig.write_html(
         f"{out}/real_previsto_mlp.html"
     )
+    N = int(parameters['solver']['N'])
+    pontos = (N + 1)**2
+    for campo in range(2):
+        fatia = slice(campo * pontos, (campo + 1) * pontos)
+        fig = cria_grafico_real_previsto_mlp(
+            predictions=pred[:, fatia],
+            y_true=y_true[:, fatia],
+            pesos_espaciais=_pesos_trapezios(N, 1),
+            titulo=f'Potencial Real vs Previsto — Campo {campo+1}',
+        )
+        fig.write_html(f'{out}/real_previsto_mlp_campo_{campo+1}.html')
+
 
 
 def visualiza_previsoes_espaco_fases_node(
@@ -917,15 +973,15 @@ def visualiza_previsoes_espaco_fases_node(
     )
     model.cpu()
     phi_pred = pred.reshape(
-        -1, Np1, Np1,
+        -1, 2, Np1, Np1,
         order='C'
     )
     phi_true = y_true.reshape(
-        -1, Np1, Np1,
+        -1, 2, Np1, Np1,
         order='C'
     )
     rho_inputs = rho_original.reshape(
-        -1, Np1, Np1,
+        -1, 2, Np1, Np1,
         order='C'
     )
     print("\nDistribuições selecionadas:")
@@ -937,18 +993,19 @@ def visualiza_previsoes_espaco_fases_node(
             'n_componentes',
         ]]
     )
-    fig = cria_grafico_previsoes_espaco_fases(
-        phi_pred=phi_pred,
-        phi_true=phi_true,
-        rho_inputs=rho_inputs,
-        parametros_cargas=(
-            params_test.iloc[picks]
-            .reset_index(drop=True)
-        ),
-        x_grid=x_grid,
-        y_grid=y_grid,
-        titulo="Potencial Elétrico Real vs Previsto",
-    )
-    fig.write_html(
-        f"{out}/previsoes_espaco_fases.html"
-    )
+    for campo in range(2):
+        parametros_campo = params_test.iloc[picks].reset_index(drop=True).copy()
+        parametros_campo['configuracao_fisica'] = parametros_campo[f'configuracao_campo_{campo+1}']
+        parametros_campo['n_componentes'] = parametros_campo[f'n_componentes_campo_{campo+1}']
+        fig = cria_grafico_previsoes_espaco_fases(
+            phi_pred=phi_pred[:, campo],
+            phi_true=phi_true[:, campo],
+            rho_inputs=rho_inputs[:, campo],
+            parametros_cargas=parametros_campo,
+            x_grid=x_grid,
+            y_grid=y_grid,
+            titulo="Potencial Elétrico Real vs Previsto",
+        )
+        fig.write_html(
+            f"{out}/previsoes_espaco_fases_campo_{campo+1}.html"
+        )

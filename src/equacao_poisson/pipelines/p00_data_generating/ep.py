@@ -15,9 +15,13 @@ class PoissonEletrostatico:
         N = int(params['N'])
         dominio = params['dominio']
         metodo = params.get('metodo', 'fourier_dst')
+        n_campos = int(params.get('n_campos', 2))
 
         dx = (dominio['xmax'] - dominio['xmin']) / N
         dy = (dominio['ymax'] - dominio['ymin']) / N
+
+        if n_campos != 2:
+            raise ValueError("O sistema deve possuir dois campos.")
 
         if callable(densidade_carga):
             densidade_carga = [densidade_carga]
@@ -25,7 +29,7 @@ class PoissonEletrostatico:
         n_cargas = len(densidade_carga)
 
         if n_cargas == 0:
-            raise ValueError("Nenhuma distribuição de carga fornecida.")
+            raise ValueError("Nenhum sistema de cargas fornecido.")
 
         if callable(condicao_contorno):
             condicao_contorno = [condicao_contorno] * n_cargas
@@ -47,11 +51,16 @@ class PoissonEletrostatico:
             params.get('nao_linearidade', {}).get('lambda', 0.0)
         )
 
+        alpha = float(
+            params.get('acoplamento', {}).get('alpha', 0.0)
+        )
+
         eps = 1e-12
 
         potenciais = []
         cargas = []
         residuos = []
+        residuos_campos = []
         campos_x = []
         campos_y = []
         diagnosticos = []
@@ -60,7 +69,7 @@ class PoissonEletrostatico:
             tqdm(
                 zip(densidade_carga, condicao_contorno),
                 total=n_cargas,
-                desc="Simulações espectrais Fourier",
+                desc="Simulações Fourier acopladas",
                 unit="sim",
                 ncols=100
             )
@@ -83,49 +92,65 @@ class PoissonEletrostatico:
             residuo_max = float(solucao['residuo'])
             erro_contorno = float(solucao['erro_contorno'])
 
+            residuo_individual = np.asarray(
+                solucao['residuos_campos']
+            )
+
+            erro_contorno_individual = np.asarray(
+                solucao['erros_contorno_campos']
+            )
+
             iteracoes = solucao['iteracoes']
             convergiu = solucao['convergiu']
 
             if any(
-                v.shape != (N + 1, N + 1)
+                v.shape != (n_campos, N + 1, N + 1)
                 for v in (phi, rho_grid, Ex, Ey)
             ):
-                raise ValueError(f"Dimensão inválida na carga {i}.")
+                raise ValueError(f"Dimensão inválida no sistema {i}.")
 
             if not all(
                 np.isfinite(v).all()
                 for v in (
                     phi, rho_grid, Ex, Ey,
-                    residuo_max, erro_contorno
+                    residuo_max, erro_contorno,
+                    residuo_individual,
+                    erro_contorno_individual
                 )
             ):
                 raise ValueError(
-                    f"Solução contém NaN ou infinito na carga {i}."
+                    f"Solução contém NaN ou infinito no sistema {i}."
                 )
 
             carga_liquida = trapezoid(
-                trapezoid(rho_grid, dx=dy, axis=1),
-                dx=dx
+                trapezoid(rho_grid, dx=dy, axis=-1),
+                dx=dx,
+                axis=-1
             )
 
             carga_absoluta = trapezoid(
-                trapezoid(np.abs(rho_grid), dx=dy, axis=1),
-                dx=dx
+                trapezoid(np.abs(rho_grid), dx=dy, axis=-1),
+                dx=dx,
+                axis=-1
             )
 
-            indice_neutralidade = (
-                abs(carga_liquida) / carga_absoluta
-                if carga_absoluta > eps else np.nan
+            indice_neutralidade = np.divide(
+                np.abs(carga_liquida),
+                carga_absoluta,
+                out=np.full(n_campos, np.nan),
+                where=carga_absoluta > eps
             )
 
             dipolo_x = trapezoid(
-                trapezoid(Xg * rho_grid, dx=dy, axis=1),
-                dx=dx
+                trapezoid(Xg * rho_grid, dx=dy, axis=-1),
+                dx=dx,
+                axis=-1
             )
 
             dipolo_y = trapezoid(
-                trapezoid(Yg * rho_grid, dx=dy, axis=1),
-                dx=dx
+                trapezoid(Yg * rho_grid, dx=dy, axis=-1),
+                dx=dx,
+                axis=-1
             )
 
             dipolo_modulo = np.hypot(dipolo_x, dipolo_y)
@@ -134,9 +159,10 @@ class PoissonEletrostatico:
                 trapezoid(
                     (Xg**2 - Yg**2) * rho_grid,
                     dx=dy,
-                    axis=1
+                    axis=-1
                 ),
-                dx=dx
+                dx=dx,
+                axis=-1
             )
 
             quadrupolo_yy = -quadrupolo_xx
@@ -145,93 +171,181 @@ class PoissonEletrostatico:
                 trapezoid(
                     2 * Xg * Yg * rho_grid,
                     dx=dy,
-                    axis=1
+                    axis=-1
                 ),
-                dx=dx
+                dx=dx,
+                axis=-1
             )
 
             E_modulo = np.hypot(Ex, Ey)
 
             energia = 0.5 * trapezoid(
-                trapezoid(rho_grid * phi, dx=dy, axis=1),
-                dx=dx
+                trapezoid(rho_grid * phi, dx=dy, axis=-1),
+                dx=dx,
+                axis=-1
             )
 
             energia_nao_linear = 0.25 * lam * trapezoid(
-                trapezoid(phi**4, dx=dy, axis=1),
-                dx=dx
+                trapezoid(phi**4, dx=dy, axis=-1),
+                dx=dx,
+                axis=-1
             )
 
             energia_campo = 0.5 * trapezoid(
-                trapezoid(E_modulo**2, dx=dy, axis=1),
-                dx=dx
+                trapezoid(E_modulo**2, dx=dy, axis=-1),
+                dx=dx,
+                axis=-1
+            )
+
+            energia_acoplamento = 0.5 * alpha * trapezoid(
+                trapezoid(
+                    (phi[0] - phi[1])**2,
+                    dx=dy,
+                    axis=-1
+                ),
+                dx=dx,
+                axis=-1
             )
 
             funcional_energia = (
-                energia_campo
-                + energia_nao_linear
-                - 2.0 * energia
+                np.sum(energia_campo)
+                + np.sum(energia_nao_linear)
+                + energia_acoplamento
+                - 2.0 * np.sum(energia)
             )
 
-            rho_max = np.max(np.abs(rho_grid))
-            phi_max = np.max(np.abs(phi))
-            campo_max = np.max(E_modulo)
+            rho_max = np.max(
+                np.abs(rho_grid), axis=(1, 2)
+            )
+
+            phi_max = np.max(
+                np.abs(phi), axis=(1, 2)
+            )
+
+            campo_max = np.max(
+                E_modulo, axis=(1, 2)
+            )
 
             termo_cubico_max = lam * phi_max**3
 
-            residuo_relativo = residuo_max / max(rho_max, eps)
+            termo_acoplamento_max = alpha * np.max(
+                np.abs(phi[0] - phi[1])
+            )
+
+            diferenca_potenciais_max = np.max(
+                np.abs(phi[0] - phi[1])
+            )
+
+            escala_residuo = max(
+                float(np.max(rho_max)), eps
+            )
+
+            residuo_relativo_campos = (
+                residuo_individual / escala_residuo
+            )
+
+            residuo_relativo = float(
+                np.max(residuo_relativo_campos)
+            )
+
+            campos_validos = (
+                convergiu
+                & (residuo_relativo_campos <= tol_residuo)
+                & (erro_contorno_individual <= tol_contorno)
+            )
 
             solucao_valida = bool(
-                convergiu
-                and residuo_relativo <= tol_residuo
-                and erro_contorno <= tol_contorno
+                np.all(campos_validos)
             )
 
             diagnosticos.append({
                 'carga_id': i,
 
-                'carga_liquida': float(carga_liquida),
-                'carga_absoluta': float(carga_absoluta),
-                'indice_neutralidade': float(indice_neutralidade),
+                'carga_liquida': carga_liquida.tolist(),
+                'carga_absoluta': carga_absoluta.tolist(),
+                'indice_neutralidade': indice_neutralidade.tolist(),
 
-                'dipolo_x': float(dipolo_x),
-                'dipolo_y': float(dipolo_y),
-                'dipolo_modulo': float(dipolo_modulo),
+                'dipolo_x': dipolo_x.tolist(),
+                'dipolo_y': dipolo_y.tolist(),
+                'dipolo_modulo': dipolo_modulo.tolist(),
 
-                'quadrupolo_xx': float(quadrupolo_xx),
-                'quadrupolo_yy': float(quadrupolo_yy),
-                'quadrupolo_xy': float(quadrupolo_xy),
+                'quadrupolo_xx': quadrupolo_xx.tolist(),
+                'quadrupolo_yy': quadrupolo_yy.tolist(),
+                'quadrupolo_xy': quadrupolo_xy.tolist(),
 
-                'densidade_maxima': float(rho_max),
-                'potencial_maximo': float(phi_max),
-                'campo_maximo': float(campo_max),
+                'densidade_maxima': rho_max.tolist(),
+                'potencial_maximo': phi_max.tolist(),
+                'campo_maximo': campo_max.tolist(),
 
-                'energia_eletrostatica': float(energia),
-                'energia_campo': float(energia_campo),
-                'energia_nao_linear': float(energia_nao_linear),
-                'funcional_energia': float(funcional_energia),
+                'energia_eletrostatica': energia.tolist(),
+                'energia_campo': energia_campo.tolist(),
+                'energia_nao_linear': energia_nao_linear.tolist(),
+
+                'energia_eletrostatica_total': float(
+                    np.sum(energia)
+                ),
+
+                'energia_campo_total': float(
+                    np.sum(energia_campo)
+                ),
+
+                'energia_nao_linear_total': float(
+                    np.sum(energia_nao_linear)
+                ),
+
+                'energia_acoplamento': float(
+                    energia_acoplamento
+                ),
+
+                'funcional_energia': float(
+                    funcional_energia
+                ),
 
                 'lambda_nao_linear': lam,
-                'termo_cubico_maximo': float(termo_cubico_max),
+                'alpha_acoplamento': alpha,
+
+                'termo_cubico_maximo': termo_cubico_max.tolist(),
+
+                'termo_acoplamento_maximo': float(
+                    termo_acoplamento_max
+                ),
+
+                'diferenca_potenciais_maxima': float(
+                    diferenca_potenciais_max
+                ),
+
                 'iteracoes': int(iteracoes),
                 'convergiu': bool(convergiu),
 
                 'residuo_maximo': residuo_max,
-                'residuo_relativo': float(residuo_relativo),
+                'residuos_campos': residuo_individual.tolist(),
+
+                'residuo_relativo': residuo_relativo,
+
+                'residuos_relativos_campos':
+                    residuo_relativo_campos.tolist(),
+
                 'erro_contorno': erro_contorno,
 
+                'erros_contorno_campos':
+                    erro_contorno_individual.tolist(),
+
+                'campos_validos': campos_validos.tolist(),
                 'solucao_valida': solucao_valida,
             })
 
             potenciais.append(phi)
             cargas.append(rho_grid)
+
             residuos.append(residuo_max)
+            residuos_campos.append(residuo_individual)
+
             campos_x.append(Ex)
             campos_y.append(Ey)
 
             if not solucao_valida:
                 tqdm.write(
-                    f"[AVISO] Carga {i} | "
+                    f"[AVISO] Sistema {i} | "
                     f"Iterações: {iteracoes} | "
                     f"Resíduo relativo: {residuo_relativo:.2e} | "
                     f"Erro contorno: {erro_contorno:.2e}"
@@ -248,18 +362,23 @@ class PoissonEletrostatico:
         print(f"\nMétodo espectral: {metodo}")
         print(f"Grau espectral: {N}")
         print(f"Dispositivo: {self.device}")
+        print(f"Número de campos: {n_campos}")
         print(f"Espaçamento dx: {dx:.4f}")
         print(f"Espaçamento dy: {dy:.4f}")
         print(f"Lambda: {lam:.2e}")
-        print(f"Total de distribuições: {n_cargas}")
+        print(f"Alpha: {alpha:.2e}")
+        print(f"Total de sistemas: {n_cargas}")
+        print(f"Total de campos: {n_cargas * n_campos}")
         print(f"Média de iterações: {media_iteracoes:.2f}")
-        print(f"Soluções válidas: {n_validas}")
-        print(f"Soluções sinalizadas: {n_cargas - n_validas}")
+        print(f"Sistemas válidos: {n_validas}")
+        print(f"Sistemas sinalizados: {n_cargas - n_validas}")
 
         return {
             'potencial': np.stack(potenciais),
             'cargas': np.stack(cargas),
+
             'residuos': np.array(residuos),
+            'residuos_campos': np.stack(residuos_campos),
 
             'campo_x': np.stack(campos_x),
             'campo_y': np.stack(campos_y),
@@ -276,8 +395,11 @@ class PoissonEletrostatico:
             'dy': dy,
 
             'lambda_nao_linear': lam,
+            'alpha_acoplamento': alpha,
+
             'media_iteracoes': float(media_iteracoes),
 
+            'n_campos': n_campos,
             'n_cargas': n_cargas,
             'n_validas': n_validas,
             'n_invalidas': n_cargas - n_validas,

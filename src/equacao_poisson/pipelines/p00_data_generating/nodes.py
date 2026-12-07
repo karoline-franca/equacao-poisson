@@ -1,7 +1,3 @@
-"""
-Nodes do pipeline Kedro para a equação de Poisson 2D adimensional.
-"""
-
 import os
 import numpy as np
 import pandas as pd
@@ -17,7 +13,10 @@ def le_distribuicao_carga_node(parameters):
     tipo = cfg['tipo']
     p = cfg['parametros']
 
-    n = int(parameters['simulation']['n_cargas'])
+    n_campos = int(parameters['solver'].get('n_campos', 2))
+    if n_campos != 2:
+        raise ValueError('O sistema deve possuir dois campos.')
+    n = int(parameters['simulation']['n_cargas']) * n_campos
 
     rng = np.random.default_rng(
         parameters.get('seed', 42)
@@ -317,7 +316,8 @@ def le_distribuicao_carga_node(parameters):
 
         registros.append({
 
-            'carga_id': i,
+            'carga_id': i // n_campos,
+            'campo_id': i % n_campos,
             'tipo': tipo,
             'configuracao_fisica': configuracao,
             'componentes': comps,
@@ -401,10 +401,18 @@ def executa_simulacao_espectral_node(distribuicoes_carga, parameters):
 
     dom = params_solver['dominio']
 
-    densidades = [
-        constroi_densidade_carga(row, dom)
-        for row in distribuicoes_carga.itertuples()
-    ]
+    n_campos = int(params_solver.get('n_campos', 2))
+    distribuicoes_carga = distribuicoes_carga.sort_values(['carga_id', 'campo_id'])
+    densidades = []
+
+    for carga_id, grupo in distribuicoes_carga.groupby('carga_id', sort=True):
+        if grupo['campo_id'].tolist() != list(range(n_campos)):
+            raise ValueError(f'Campos inválidos no sistema {carga_id}.')
+        funcoes = [constroi_densidade_carga(row, dom) for row in grupo.itertuples()]
+        densidades.append(lambda Xg, Yg, fs=funcoes: np.stack([f(Xg, Yg) for f in fs]))
+
+    if distribuicoes_carga['carga_id'].unique().tolist() != list(range(len(densidades))):
+        raise ValueError('IDs dos sistemas devem ser consecutivos.')
 
     contorno = lambda Xg, Yg: np.zeros_like(Xg)
     solver = PoissonEletrostatico(device=device)
@@ -416,7 +424,10 @@ def executa_simulacao_espectral_node(distribuicoes_carga, parameters):
         'dx': solucao['dx'],
         'dy': solucao['dy'],
         'N': params_solver['N'],
-        'n_cargas': len(distribuicoes_carga),
+        'n_cargas': solucao['n_cargas'],
+        'n_campos': n_campos,
+        'alpha_acoplamento': solucao['alpha_acoplamento'],
+        'acoplamento': params_solver.get('acoplamento', {}),
         'dominio': dom,
         'nao_linearidade': params_solver.get('nao_linearidade', {}),
         'lambda_nao_linear': solucao['lambda_nao_linear'],
@@ -438,166 +449,59 @@ def gera_base_consolidada_node(
 ):
 
     N = solucao['N']
-
-    x = solucao['x']
-    y = solucao['y']
-
-    n = len(distribuicoes_carga)
     m = N + 1
     pontos = m**2
+    n = solucao['n_cargas']
+    c = solucao['n_campos']
+    distribuicoes_carga = distribuicoes_carga.sort_values(['carga_id', 'campo_id'])
+    ids = distribuicoes_carga[['carga_id', 'campo_id']].to_numpy()
+    esperados = np.column_stack([np.repeat(np.arange(n), c), np.tile(np.arange(c), n)])
+    if not np.array_equal(ids, esperados):
+        raise ValueError('IDs dos campos inconsistentes.')
+    for chave in ('potencial', 'cargas'):
+        if solucao[chave].shape != (n, c, m, m):
+            raise ValueError(f'Dimensão inválida: {chave}.')
 
-    if solucao['potencial'].shape != (n, m, m):
-
-        raise ValueError(
-            "Dimensão inválida da matriz de potenciais."
-        )
-
-    if solucao['cargas'].shape != (n, m, m):
-
-        raise ValueError(
-            "Dimensão inválida da matriz de cargas."
-        )
-
-    Xg, Yg = np.meshgrid(
-        x,
-        y,
-        indexing='ij'
-    )
-
-    ix, iy = np.meshgrid(
-        np.arange(m),
-        np.arange(m),
-        indexing='ij'
-    )
-
-    componentes_json = [
-        json.dumps([
-            {
-                k: float(v)
-                for k, v in c.items()
-            }
-            for c in comps
-        ])
-        for comps in distribuicoes_carga['componentes']
-    ]
-
+    Xg, Yg = np.meshgrid(solucao['x'], solucao['y'], indexing='ij')
+    ix, iy = np.meshgrid(np.arange(m), np.arange(m), indexing='ij')
+    componentes_json = [json.dumps([{k: float(v) for k, v in comp.items()} for comp in comps])
+                        for comps in distribuicoes_carga['componentes']]
     df = pd.DataFrame({
-
-        'carga_id': np.repeat(
-            distribuicoes_carga['carga_id'].values,
-            pontos
-        ),
-
-        'x_col': np.tile(
-            ix.ravel(),
-            n
-        ),
-
-        'y_col': np.tile(
-            iy.ravel(),
-            n
-        ),
-
-        'x': np.tile(
-            Xg.ravel(),
-            n
-        ),
-
-        'y': np.tile(
-            Yg.ravel(),
-            n
-        ),
-
-        'potencial': (
-            solucao['potencial'].ravel()
-        ),
-
-        'densidade_carga': (
-            solucao['cargas'].ravel()
-        ),
-
-        'n_componentes': np.repeat(
-            distribuicoes_carga['n_componentes'].values,
-            pontos
-        ),
-
-        'componentes': pd.Categorical(
-            np.repeat(
-                np.asarray(componentes_json, dtype=object),
-                pontos
-            )
-        ),
-
-        'configuracao_fisica': pd.Categorical(
-            np.repeat(
-                distribuicoes_carga[
-                    'configuracao_fisica'
-                ].values,
-                pontos
-            )
-        ),
+        'carga_id': np.repeat(ids[:, 0], pontos),
+        'campo_id': np.repeat(ids[:, 1], pontos),
+        'x_col': np.tile(ix.ravel(), n*c),
+        'y_col': np.tile(iy.ravel(), n*c),
+        'x': np.tile(Xg.ravel(), n*c),
+        'y': np.tile(Yg.ravel(), n*c),
+        'potencial': solucao['potencial'].ravel(),
+        'densidade_carga': solucao['cargas'].ravel(),
+        'n_componentes': np.repeat(distribuicoes_carga['n_componentes'].values, pontos),
+        'componentes': pd.Categorical(np.repeat(componentes_json, pontos)),
+        'configuracao_fisica': pd.Categorical(np.repeat(distribuicoes_carga['configuracao_fisica'].values, pontos)),
     })
 
-    if 'diagnosticos' in solucao:
+    diagnosticos = pd.DataFrame(solucao['diagnosticos'])
+    if not np.array_equal(diagnosticos['carga_id'].values, np.arange(n)):
+        raise ValueError('IDs dos diagnósticos inconsistentes.')
+    individuais = {
+        'residuos_campos': 'residuo_maximo_campo',
+        'residuos_relativos_campos': 'residuo_relativo_campo',
+        'erros_contorno_campos': 'erro_contorno_campo',
+        'campos_validos': 'campo_valido',
+    }
+    for coluna in diagnosticos.columns:
+        if coluna == 'carga_id':
+            continue
+        valores = np.asarray(diagnosticos[coluna].tolist())
+        if valores.shape == (n, c):
+            df[individuais.get(coluna, coluna)] = np.repeat(valores.ravel(), pontos)
+        elif valores.shape == (n,):
+            df[coluna] = np.repeat(valores, c*pontos)
+        else:
+            raise ValueError(f'Diagnóstico inválido: {coluna}.')
 
-        diagnosticos = pd.DataFrame(
-            solucao['diagnosticos']
-        )
-
-        if len(diagnosticos) != n:
-
-            raise ValueError(
-                "Número inconsistente de diagnósticos."
-            )
-
-        if not np.array_equal(
-            diagnosticos['carga_id'].values,
-            distribuicoes_carga['carga_id'].values
-        ):
-
-            raise ValueError(
-                "IDs dos diagnósticos não correspondem "
-                "aos IDs das distribuições."
-            )
-
-        for coluna in [
-
-            'carga_liquida',
-            'carga_absoluta',
-            'indice_neutralidade',
-            'dipolo_modulo',
-            'energia_eletrostatica',
-            'energia_campo',
-            'energia_nao_linear',
-            'funcional_energia',
-            'lambda_nao_linear',
-            'termo_cubico_maximo',
-            'iteracoes',
-            'convergiu',
-            'residuo_relativo',
-            'erro_contorno',
-            'solucao_valida',
-
-        ]:
-
-            if coluna in diagnosticos.columns:
-
-                df[coluna] = np.repeat(
-                    diagnosticos[coluna].values,
-                    pontos
-                )
-
-    print("\nBase consolidada:")
-
-    print(f"Distribuições: {n:,}")
-    print(f"Pontos por distribuição: {pontos:,}")
-    print(f"Total de registros: {len(df):,}")
-
-    print(
-        f"Memória do DataFrame: "
-        f"{df.memory_usage(deep=True).sum() / 1e6:.2f} MB"
-    )
-
+    print(f'\nSistemas: {n:,} | Campos: {n*c:,} | Registros: {len(df):,}')
+    print(f'Memória do DataFrame: {df.memory_usage(deep=True).sum()/1e6:.2f} MB')
     return df
 
 
@@ -615,126 +519,36 @@ def cria_visualizacoes_node(
 
     os.makedirs(out, exist_ok=True)
 
-    rho_max = np.abs(
-        solucao['cargas']
-    ).max(axis=(1, 2))
-
-    phi_max = np.abs(
-        solucao['potencial']
-    ).max(axis=(1, 2))
-
-    n_comp = distribuicoes_carga[
-        'n_componentes'
-    ].values
-
-    categorias = distribuicoes_carga[
-        'configuracao_fisica'
-    ].values
-
-    n = len(rho_max)
-
+    n = solucao['n_cargas']
+    c = solucao['n_campos']
+    distribuicoes_carga = distribuicoes_carga.sort_values(['carga_id', 'campo_id'])
+    categorias = distribuicoes_carga['configuracao_fisica'].to_numpy().reshape(n, c)
+    rho_max = np.abs(solucao['cargas']).max(axis=(1, 2, 3))
+    phi_max = np.abs(solucao['potencial']).max(axis=(1, 2, 3))
     picks = []
-
     for categoria in np.unique(categorias):
-
-        indices = np.where(
-            categorias == categoria
-        )[0]
-
-        ordem = indices[
-            np.argsort(phi_max[indices])
-        ]
-
-        picks.append(
-            int(ordem[len(ordem) // 2])
-        )
-
-    picks += [
-
-        int(np.argmin(rho_max)),
-        int(np.argmax(rho_max)),
-        int(np.argmax(phi_max)),
-    ]
-
-    if 'diagnosticos' in solucao:
-
-        diagnosticos = pd.DataFrame(
-            solucao['diagnosticos']
-        )
-
-        if 'residuo_relativo' in diagnosticos:
-
-            picks.append(
-                int(
-                    diagnosticos[
-                        'residuo_relativo'
-                    ].values.argmax()
-                )
-            )
-
+        indices = np.where(np.any(categorias == categoria, axis=1))[0]
+        ordem = indices[np.argsort(phi_max[indices])]
+        picks.append(int(ordem[len(ordem)//2]))
+    picks += [int(np.argmin(rho_max)), int(np.argmax(rho_max)), int(np.argmax(phi_max)),
+              int(np.argmax([d['residuo_relativo'] for d in solucao['diagnosticos']]))]
     picks = list(dict.fromkeys(picks))
-
-    ordem = np.argsort(rho_max)
-
-    for q in (0.2, 0.4, 0.6, 0.8):
-
-        idx = int(
-            ordem[int(q * (n - 1))]
-        )
-
-        if idx not in picks:
-            picks.append(idx)
-
-    nulas = [i for i in picks if rho_max[i] == 0]
-    picks = [i for i in picks if i not in nulas[1:]]
-
-    for i in ordem:
+    for i in np.argsort(rho_max):
         if len(picks) >= 10:
             break
         if i not in picks and rho_max[i] > 0:
             picks.append(int(i))
-
     picks = picks[:10]
 
-    print("\nAmostras selecionadas para visualização:")
-
-    for grafico_id, i in enumerate(picks):
-
-        carga_id = distribuicoes_carga.iloc[i]['carga_id']
-
-        print(
-            f"Gráfico {grafico_id} | "
-            f"Carga {carga_id} | "
-            f"Tipo: {categorias[i]} | "
-            f"K: {n_comp[i]} | "
-            f"rho_max: {rho_max[i]:.4f} | "
-            f"phi_max: {phi_max[i]:.4f}"
-        )
-
-    fig = cria_grafico_2d({
-
-        'potencial': solucao['potencial'][picks],
-
-        'cargas': solucao['cargas'][picks],
-
-        'x': solucao['x'],
-        'y': solucao['y'],
-
-        'N': solucao['N'],
-
-        'n_cargas': len(picks),
-
-        'carga_ids': (
-            distribuicoes_carga.iloc[picks]['carga_id']
-            .tolist()
-        ),
-
-        'configuracoes_fisicas': (
-            distribuicoes_carga.iloc[picks]['configuracao_fisica']
-            .tolist()
-        ),
-    })
-
-    fig.write_html(
-        f"{out}/potencial_eletrostatico_2d.html"
-    )
+    for campo in range(c):
+        fig = cria_grafico_2d({
+            'potencial': solucao['potencial'][picks, campo],
+            'cargas': solucao['cargas'][picks, campo],
+            'x': solucao['x'],
+            'y': solucao['y'],
+            'N': solucao['N'],
+            'n_cargas': len(picks),
+            'carga_ids': picks,
+            'configuracoes_fisicas': categorias[picks, campo].tolist(),
+        })
+        fig.write_html(f'{out}/potencial_eletrostatico_2d_campo_{campo+1}.html')

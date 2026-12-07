@@ -47,6 +47,7 @@ densidade_carga:
 solver:
   metodo: fourier_dst
   N: 40
+  n_campos: 2
 
   dominio:
     xmin: -80.0
@@ -55,9 +56,12 @@ solver:
     ymax: 80.0
 
   nao_linearidade:
-    lambda: 1.0e-6
+    lambda: 0.0
     max_iteracoes: 50
     tolerancia: 1.0e-8
+
+  acoplamento:
+    alpha: 1.0e-4
 
 validacao_fisica:
   tolerancias:
@@ -67,7 +71,7 @@ validacao_fisica:
 seed: 42
 
 mlp:
-  hidden_dims: [64,128,256]
+  hidden_dims: []
   activation: "tanh"
 
   batch_size: 32

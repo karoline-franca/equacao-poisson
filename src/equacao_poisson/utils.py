@@ -1,7 +1,3 @@
-"""
-Utilitários para o pipeline da equação de Poisson 2D em eletrostática.
-"""
-
 import json
 import numpy as np
 from typing import Dict
@@ -58,6 +54,18 @@ def cria_grafico_2d(solucao):
 
     cargas = np.asarray(solucao['cargas'])
     potenciais = np.asarray(solucao['potencial'])
+
+    if cargas.ndim == 4:
+        if cargas.shape != (n_cargas, 2, N + 1, N + 1) or potenciais.shape != cargas.shape:
+            raise ValueError("Dimensão inválida dos campos acoplados.")
+        ids = solucao.get('carga_ids', list(range(n_cargas)))
+        configs = solucao.get('configuracoes_fisicas', ['Não informada'] * n_cargas)
+        solucao = dict(solucao)
+        solucao['carga_ids'] = [f"{ids[i]} | Campo {c+1}" for i in range(n_cargas) for c in range(2)]
+        solucao['configuracoes_fisicas'] = [str(configs[i][c] if isinstance(configs[i], (list, tuple, np.ndarray)) else configs[i]) for i in range(n_cargas) for c in range(2)]
+        n_cargas *= 2
+        cargas = cargas.reshape(n_cargas, N + 1, N + 1)
+        potenciais = potenciais.reshape(cargas.shape)
 
     if n_cargas <= 0:
         raise ValueError(
@@ -722,7 +730,7 @@ def cria_grafico_distribuicao_max_rho(
             "<b>Teste</b><br>"
             "centro_x = %{x:.3f}<br>"
             "centro_y = %{y:.3f}<br>"
-            "ρ̃ (x,y) = %{marker.color:.3e}<br>"
+            "max |ρ̃(x,y)| = %{marker.color:.3e}<br>"
             "<extra></extra>"
         )
     ))
@@ -882,7 +890,7 @@ def cria_grafico_distribuicao_max_phi(
             "<b>Teste</b><br>"
             "centro_x = %{x:.3f}<br>"
             "centro_y = %{y:.3f}<br>"
-            "φ̃ (x,y) = %{marker.color:.3e}<br>"
+            "max |φ̃(x,y)| = %{marker.color:.3e}<br>"
             "<extra></extra>"
         )
     ))
@@ -968,7 +976,9 @@ def cria_grafico_distribuicao_cargas(
     fig = go.Figure()
 
     for i_carga, carga_id in enumerate(cargas_ids):
-        rho2d = densidades_por_carga[carga_id]
+        rho2d = np.asarray(densidades_por_carga[carga_id])
+        if rho2d.shape != Xg.shape:
+            raise ValueError("Forneça uma malha bidimensional por campo.")
         zs = rho2d.ravel(order="C")
         visivel = (i_carga == 0)
         conjunto = _conjunto_de(carga_id)
@@ -1117,7 +1127,7 @@ def cria_grafico_historico_treinamento(
             font=dict(size=16)
         ),
         xaxis_title="Época",
-        yaxis_title="Função de Custo (MSE Ponderado)",
+        yaxis_title="Função de Custo",
         width=1400,
         height=800,
         legend=dict(
@@ -1178,7 +1188,29 @@ def cria_grafico_previsoes_espaco_fases(
     x_grid = np.asarray(x_grid)
     y_grid = np.asarray(y_grid)
 
-    n = min(len(phi_true), 10)
+    if phi_pred.shape != phi_true.shape or not phi_true.size:
+        raise ValueError("Previsões e alvos incompatíveis.")
+    if not np.isfinite(phi_pred).all() or not np.isfinite(phi_true).all():
+        raise ValueError("Potenciais contêm NaN ou infinito.")
+    if phi_true.ndim == 4:
+        if phi_true.shape[1:] != (2, len(x_grid), len(y_grid)):
+            raise ValueError("Dimensão inválida dos campos acoplados.")
+        indices = np.repeat(np.arange(min(len(phi_true), 10)), 2)
+        parametros_cargas = parametros_cargas.iloc[indices].reset_index(drop=True).copy()
+        campos = np.tile([1, 2], len(indices) // 2)
+        for i, campo in enumerate(campos):
+            for destino, origem in [('configuracao_fisica', f'configuracao_campo_{campo}'), ('n_componentes', f'n_componentes_campo_{campo}')]:
+                if origem in parametros_cargas.columns:
+                    parametros_cargas.loc[i, destino] = parametros_cargas.loc[i, origem]
+        ids = parametros_cargas.get('carga_id', indices)
+        parametros_cargas['carga_id'] = [f'{v} | Campo {c}' for v, c in zip(ids, campos)]
+        phi_true = phi_true[:10].reshape(-1, len(x_grid), len(y_grid))
+        phi_pred = phi_pred[:10].reshape(phi_true.shape)
+        n = len(phi_true)
+    else:
+        n = min(len(phi_true), 10)
+    if phi_true.ndim != 3 or phi_true.shape[1:] != (len(x_grid), len(y_grid)):
+        raise ValueError("Dimensão inválida da malha.")
 
     ix = np.argsort(x_grid)
     iy = np.argsort(y_grid)
@@ -1366,7 +1398,7 @@ def cria_grafico_previsoes_espaco_fases(
 
         botoes.append(
             dict(
-                label=f"Distribuição {i}",
+                label=f"Sistema {parametros_cargas.iloc[i].get('carga_id', i)}",
                 method="update",
                 args=[
                     {"visible": visibilidade},
@@ -1427,6 +1459,9 @@ def cria_grafico_real_previsto_mlp(
     if predictions.shape != y_true.shape or not y_true.size:
         raise ValueError("Previsões e alvos incompatíveis.")
 
+    if not np.isfinite(predictions).all() or not np.isfinite(y_true).all():
+        raise ValueError("Previsões ou alvos contêm NaN ou infinito.")
+
     y_pred_flat = predictions.ravel()
     y_true_flat = y_true.ravel()
 
@@ -1449,7 +1484,7 @@ def cria_grafico_real_previsto_mlp(
     )
 
     rmse = np.sqrt(mean_squared_error(y_true_flat, y_pred_flat))
-    r2 = r2_score(y_true_flat, y_pred_flat)
+    r2 = r2_score(y_true_flat, y_pred_flat) if np.ptp(y_true_flat) > eps else np.nan
 
     texto_wrmse = ""
 

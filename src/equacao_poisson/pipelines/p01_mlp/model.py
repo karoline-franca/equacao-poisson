@@ -1,15 +1,3 @@
-"""
-Modelo para previsão do potencial elétrico adimensional
-a partir da densidade de carga adimensional na equação
-de Poisson 2D.
-
-Entrada:
-    Densidade de carga em todos os pontos da malha GLC.
-
-Saída:
-    Potencial elétrico nos mesmos pontos da malha GLC.
-"""
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -142,9 +130,14 @@ class MLP(nn.Module):
 
         shape_original = rho.shape
 
-        if rho.ndim not in (1, 2):
+        if rho.ndim not in (1, 2, 3):
             raise ValueError(
-                "A densidade deve ser um vetor ou uma matriz 2D."
+                "A densidade deve possuir uma, duas ou três dimensões."
+            )
+
+        if rho.ndim == 3 and rho.shape[0] != 2:
+            raise ValueError(
+                "O sistema acoplado deve possuir dois campos."
             )
 
         if rho.size != self.input_dim:
@@ -155,7 +148,12 @@ class MLP(nn.Module):
 
         if self.output_dim != rho.size:
             raise ValueError(
-                "A saída não possui o mesmo tamanho da malha."
+                "A saída não possui o mesmo tamanho da entrada."
+            )
+
+        if not np.isfinite(rho).all():
+            raise ValueError(
+                "As densidades contêm NaN ou infinito."
             )
 
         parametro = next(self.parameters())
@@ -193,9 +191,14 @@ class MLP(nn.Module):
 
         shape_original = rho_batch.shape
 
-        if rho_batch.ndim not in (2, 3):
+        if rho_batch.ndim not in (2, 3, 4):
             raise ValueError(
-                "O batch deve possuir duas ou três dimensões."
+                "O batch deve possuir duas, três ou quatro dimensões."
+            )
+
+        if rho_batch.ndim == 4 and rho_batch.shape[1] != 2:
+            raise ValueError(
+                "Cada sistema acoplado deve possuir dois campos."
             )
 
         n = shape_original[0]
@@ -213,13 +216,18 @@ class MLP(nn.Module):
 
         if rho_flat.shape[1] != self.input_dim:
             raise ValueError(
-                f"Cada distribuição deve possuir "
+                f"Cada sistema deve possuir "
                 f"{self.input_dim} pontos."
             )
 
         if self.output_dim != rho_flat.shape[1]:
             raise ValueError(
-                "A saída não possui o mesmo tamanho da malha."
+                "A saída não possui o mesmo tamanho da entrada."
+            )
+
+        if not np.isfinite(rho_flat).all():
+            raise ValueError(
+                "As densidades contêm NaN ou infinito."
             )
 
         parametro = next(self.parameters())
