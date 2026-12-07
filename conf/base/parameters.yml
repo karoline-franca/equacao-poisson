@@ -57,7 +57,7 @@ densidade_carga:
 
 solver:
 
-  N: 20
+  N: 40
 
   # malha de Chebyshev
   dominio:
@@ -67,11 +67,21 @@ solver:
     ymin: -80.0
     ymax:  80.0
 
+  # não linearidade da equação de Poisson
+  nao_linearidade:
+
+    # coeficiente do termo cúbico
+    lambda: 1.0e-6
+
+    # parâmetros do método de Newton-Raphson
+    max_iteracoes: 50
+    tolerancia: 1.0e-8
+
 validacao_fisica:
 
   tolerancias:
 
-    # resíduo relativo da equação de Poisson
+    # resíduo relativo da equação de Poisson semilinear
     residuo_poisson_relativo: 0.01
 
     # erro absoluto das condições de contorno

@@ -391,25 +391,14 @@ def constroi_densidade_carga(row, dom):
     return rho
 
 
-def executa_simulacao_espectral_node(
-    distribuicoes_carga,
-    parameters
-):
+def executa_simulacao_espectral_node(distribuicoes_carga, parameters):
 
     device = 'cpu'
-
-    params_solver = {
-
-        'N': int(parameters['solver']['N']),
-
-        'dominio': parameters['solver']['dominio'],
-
-        'tolerancias': parameters.get(
-            'validacao_fisica', {}
-        ).get(
-            'tolerancias', {}
-        ),
-    }
+    params_solver = dict(parameters['solver'])
+    params_solver['N'] = int(params_solver['N'])
+    params_solver['tolerancias'] = parameters.get(
+        'validacao_fisica', {}
+    ).get('tolerancias', {})
 
     dom = params_solver['dominio']
 
@@ -418,34 +407,23 @@ def executa_simulacao_espectral_node(
         for row in distribuicoes_carga.itertuples()
     ]
 
-    contornos = [
-        lambda Xg, Yg: np.zeros_like(Xg)
-    ] * len(densidades)
-
-    solver = PoissonEletrostatico(
-        device=device
-    )
-
-    solucao = solver.resolve(
-        densidades,
-        contornos,
-        params_solver
-    )
+    contorno = lambda Xg, Yg: np.zeros_like(Xg)
+    solver = PoissonEletrostatico(device=device)
+    solucao = solver.resolve(densidades, contorno, params_solver)
 
     metadados = {
-
         'dispositivo': device,
         'N': params_solver['N'],
         'n_cargas': len(distribuicoes_carga),
         'dominio': dom,
-
-        'n_validas': solucao.get('n_validas'),
-        'n_invalidas': solucao.get('n_invalidas'),
-
+        'nao_linearidade': params_solver.get('nao_linearidade', {}),
+        'lambda_nao_linear': solucao['lambda_nao_linear'],
+        'media_iteracoes': solucao['media_iteracoes'],
+        'n_validas': solucao['n_validas'],
+        'n_invalidas': solucao['n_invalidas'],
         'configuracoes_fisicas': (
-            distribuicoes_carga[
-                'configuracao_fisica'
-            ].value_counts().to_dict()
+            distribuicoes_carga['configuracao_fisica']
+            .value_counts().to_dict()
         ),
     }
 
@@ -587,6 +565,13 @@ def gera_base_consolidada_node(
             'indice_neutralidade',
             'dipolo_modulo',
             'energia_eletrostatica',
+            'energia_campo',
+            'energia_nao_linear',
+            'funcional_energia',
+            'lambda_nao_linear',
+            'termo_cubico_maximo',
+            'iteracoes',
+            'convergiu',
             'residuo_relativo',
             'erro_contorno',
             'solucao_valida',

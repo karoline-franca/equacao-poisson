@@ -71,10 +71,6 @@ def cria_grafico_2d(solucao):
     cargas = np.asarray(solucao['cargas'])
     potenciais = np.asarray(solucao['potencial'])
 
-    # ----------------------------------------------------------
-    # 1. Validação dos dados
-    # ----------------------------------------------------------
-
     if n_cargas <= 0:
         raise ValueError(
             "Nenhuma distribuição disponível para visualização."
@@ -100,13 +96,6 @@ def cria_grafico_2d(solucao):
             "Potenciais contêm NaN ou infinito."
         )
 
-    # ----------------------------------------------------------
-    # 2. Identificação das distribuições
-    # ----------------------------------------------------------
-
-    # Compatível com o nodes.py atual, mesmo quando
-    # os identificadores originais não são fornecidos.
-
     carga_ids = solucao.get(
         'carga_ids',
         list(range(n_cargas))
@@ -117,22 +106,11 @@ def cria_grafico_2d(solucao):
         ['Não informada'] * n_cargas
     )
 
-    # ----------------------------------------------------------
-    # 3. Ordenação das coordenadas
-    # ----------------------------------------------------------
-
-    # Os pontos de Chebyshev são originalmente decrescentes.
-    # A ordenação é realizada apenas para visualização.
-
     ix = np.argsort(x)
     iy = np.argsort(y)
 
     x = x[ix]
     y = y[iy]
-
-    # ----------------------------------------------------------
-    # 4. Escalas globais simétricas
-    # ----------------------------------------------------------
 
     eps = 1e-12
 
@@ -145,10 +123,6 @@ def cria_grafico_2d(solucao):
         float(np.abs(potenciais).max()),
         eps
     )
-
-    # ----------------------------------------------------------
-    # 5. Criação dos subplots
-    # ----------------------------------------------------------
 
     fig = make_subplots(
 
@@ -166,10 +140,6 @@ def cria_grafico_2d(solucao):
     limites_globais = []
     limites_individuais = []
 
-    # ----------------------------------------------------------
-    # 6. Gráficos de densidade e potencial
-    # ----------------------------------------------------------
-
     for i_carga in range(n_cargas):
 
         rho_plano = cargas[i_carga][np.ix_(ix, iy)]
@@ -179,8 +149,6 @@ def cria_grafico_2d(solucao):
 
         carga_id = carga_ids[i_carga]
         configuracao = configuracoes[i_carga]
-
-        # Limites individuais simétricos.
 
         rho_individual = max(
             float(np.abs(rho_plano).max()),
@@ -201,10 +169,6 @@ def cria_grafico_2d(solucao):
             rho_individual,
             phi_individual
         ])
-
-        # ------------------------------------------------------
-        # Densidade de carga
-        # ------------------------------------------------------
 
         fig.add_trace(
 
@@ -264,10 +228,6 @@ def cria_grafico_2d(solucao):
             col=1,
         )
 
-        # ------------------------------------------------------
-        # Potencial elétrico
-        # ------------------------------------------------------
-
         fig.add_trace(
 
             go.Contour(
@@ -326,10 +286,6 @@ def cria_grafico_2d(solucao):
             col=2,
         )
 
-    # ----------------------------------------------------------
-    # 7. Pontos de colocação de Chebyshev
-    # ----------------------------------------------------------
-
     Xg, Yg = np.meshgrid(
         x,
         y,
@@ -363,10 +319,6 @@ def cria_grafico_2d(solucao):
             row=1,
             col=coluna,
         )
-
-    # ----------------------------------------------------------
-    # 8. Dropdown de seleção das distribuições
-    # ----------------------------------------------------------
 
     n_tracos_dados = 2 * n_cargas
 
@@ -408,10 +360,6 @@ def cria_grafico_2d(solucao):
                 list(range(n_tracos_dados)),
             ],
         ))
-
-    # ----------------------------------------------------------
-    # 9. Dropdown das escalas de cores
-    # ----------------------------------------------------------
 
     botoes_escalas = [
 
@@ -456,10 +404,6 @@ def cria_grafico_2d(solucao):
         ),
     ]
 
-    # ----------------------------------------------------------
-    # 10. Controle da visualização da malha
-    # ----------------------------------------------------------
-
     indices_malha = [
         n_tracos_dados,
         n_tracos_dados + 1
@@ -490,10 +434,6 @@ def cria_grafico_2d(solucao):
         ),
     ]
 
-    # ----------------------------------------------------------
-    # 11. Layout
-    # ----------------------------------------------------------
-
     fig.update_layout(
 
         title=dict(
@@ -514,8 +454,6 @@ def cria_grafico_2d(solucao):
         ),
 
         updatemenus=[
-
-            # Seleção da distribuição
 
             dict(
 
@@ -538,8 +476,6 @@ def cria_grafico_2d(solucao):
                 font=dict(size=13),
             ),
 
-            # Seleção da escala de cores
-
             dict(
 
                 type="dropdown",
@@ -560,8 +496,6 @@ def cria_grafico_2d(solucao):
 
                 font=dict(size=13),
             ),
-
-            # Visualização da malha
 
             dict(
 
@@ -601,10 +535,6 @@ def cria_grafico_2d(solucao):
         ),
     )
 
-    # ----------------------------------------------------------
-    # 12. Eixos do gráfico de densidade
-    # ----------------------------------------------------------
-
     fig.update_xaxes(
 
         title_text="x",
@@ -643,10 +573,6 @@ def cria_grafico_2d(solucao):
         row=1,
         col=1,
     )
-
-    # ----------------------------------------------------------
-    # 13. Eixos do gráfico de potencial
-    # ----------------------------------------------------------
 
     fig.update_xaxes(
 
@@ -711,7 +637,6 @@ def cria_grafico_distribuicao_max_rho(
     n_test  = len(cargas_test)
     total   = n_train + n_val + n_test
 
-    # escala de cores global (todas as cargas compartilham o mesmo range)
     todas_amplitudes = np.abs(list(amplitudes_carga.values()))
     amin = 0.0
     amax = max(float(max(todas_amplitudes)), 1e-12)
@@ -758,7 +683,6 @@ def cria_grafico_distribuicao_max_rho(
         name='colorbar_rho_max',
     ))
 
-    # treino (círculos, borda verde)
     x_train, y_train, a_train = _coords_lista(cargas_train)
     fig.add_trace(go.Scatter(
         x=x_train, y=y_train,
@@ -781,7 +705,6 @@ def cria_grafico_distribuicao_max_rho(
         )
     ))
 
-    # validação (quadrados, borda azul)
     x_val, y_val, a_val = _coords_lista(cargas_val)
     fig.add_trace(go.Scatter(
         x=x_val, y=y_val,
@@ -804,7 +727,6 @@ def cria_grafico_distribuicao_max_rho(
         )
     ))
 
-    # teste (losangos, borda laranja)
     x_test, y_test, a_test = _coords_lista(cargas_test)
     fig.add_trace(go.Scatter(
         x=x_test, y=y_test,
@@ -889,7 +811,6 @@ def cria_grafico_distribuicao_max_phi(
     n_test  = len(cargas_test)
     total   = n_train + n_val + n_test
 
-    # escala de cores global (todas as cargas compartilham o mesmo range)
     todas_amplitudes = np.abs(list(amplitudes_potencial.values()))
     amin = 0.0
     amax = max(float(max(todas_amplitudes)), 1e-12)
@@ -932,7 +853,6 @@ def cria_grafico_distribuicao_max_phi(
         name='colorbar_phi_max',
     ))
 
-    # treino (círculos, borda verde)
     x_train, y_train, a_train = _coords_lista(cargas_train)
     fig.add_trace(go.Scatter(
         x=x_train, y=y_train,
@@ -955,7 +875,6 @@ def cria_grafico_distribuicao_max_phi(
         )
     ))
 
-    # validação (quadrados, borda azul)
     x_val, y_val, a_val = _coords_lista(cargas_val)
     fig.add_trace(go.Scatter(
         x=x_val, y=y_val,
@@ -978,7 +897,6 @@ def cria_grafico_distribuicao_max_phi(
         )
     ))
 
-    # teste (losangos, borda laranja)
     x_test, y_test, a_test = _coords_lista(cargas_test)
     fig.add_trace(go.Scatter(
         x=x_test, y=y_test,
@@ -1205,7 +1123,6 @@ def cria_grafico_historico_treinamento(
 
     fig = go.Figure()
 
-    # função de custo de treino
     fig.add_trace(go.Scatter(
         x=epochs,
         y=history['train_loss'],
@@ -1220,7 +1137,6 @@ def cria_grafico_historico_treinamento(
         )
     ))
 
-    # loss de validação
     fig.add_trace(go.Scatter(
         x=epochs,
         y=history['val_loss'],
@@ -1243,7 +1159,7 @@ def cria_grafico_historico_treinamento(
             font=dict(size=16)
         ),
         xaxis_title="Época",
-        yaxis_title="Função de Custo (MSE / MSE ponderado)",
+        yaxis_title="Função de Custo (MSE Ponderado)",
         width=1400,
         height=800,
         legend=dict(
@@ -1296,22 +1212,8 @@ def cria_grafico_previsoes_espaco_fases(
     parametros_cargas,
     x_grid,
     y_grid,
-    titulo="Dados Reais vs Previsões do Modelo"
+    titulo="Potencial Elétrico Real vs Previsto"
 ):
-    """
-    Cria três painéis de curvas de nível:
-
-    - Potencial elétrico real (solução espectral).
-    - Potencial elétrico previsto (MLP).
-    - Erro absoluto entre as soluções.
-
-    Cada distribuição possui uma escala de cores simétrica
-    individual, compartilhada entre o potencial real e o previsto.
-
-    O erro absoluto possui uma escala de cores independente.
-
-    Preserva a assinatura original e as métricas RMSE, WRMSE e R².
-    """
 
     phi_pred = np.asarray(phi_pred)
     phi_true = np.asarray(phi_true)
@@ -1319,537 +1221,238 @@ def cria_grafico_previsoes_espaco_fases(
     x_grid = np.asarray(x_grid)
     y_grid = np.asarray(y_grid)
 
-    n_cargas = phi_pred.shape[0]
+    n = min(len(phi_true), 10)
 
-    if (
-        n_cargas == 0
-        or phi_pred.shape != phi_true.shape
-        or phi_pred.shape[1:] != (len(x_grid), len(y_grid))
-    ):
-        raise ValueError("Potenciais incompatíveis com a malha.")
+    ix = np.argsort(x_grid)
+    iy = np.argsort(y_grid)
 
-    # ==========================================================
-    # Pesos espaciais de Clenshaw-Curtis
-    # ==========================================================
+    x = x_grid[ix]
+    y = y_grid[iy]
 
-    pesos = []
-
-    for grid in (x_grid, y_grid):
-
-        N = len(grid) - 1
-
-        if N < 2:
-            raise ValueError("A malha GLC deve ter N >= 2.")
-
-        theta = np.pi * np.arange(N + 1) / N
-
-        esperado = (
-            (max(grid) + min(grid)) / 2
-            + (max(grid) - min(grid)) / 2 * np.cos(theta)
-        )
-
-        if not (
-            np.allclose(grid, esperado)
-            or np.allclose(grid, esperado[::-1])
-        ):
-            raise ValueError(
-                "A quadratura requer coordenadas GLC ordenadas."
-            )
-
-        w = np.zeros(N + 1)
-        v = np.ones(N - 1)
-
-        if N % 2 == 0:
-
-            w[0] = w[-1] = 1 / (N**2 - 1)
-
-            for k in range(1, N // 2):
-
-                v -= (
-                    2 * np.cos(2 * k * theta[1:-1])
-                    / (4 * k**2 - 1)
-                )
-
-            v -= (
-                np.cos(N * theta[1:-1])
-                / (N**2 - 1)
-            )
-
-        else:
-
-            w[0] = w[-1] = 1 / N**2
-
-            for k in range(1, (N + 1) // 2):
-
-                v -= (
-                    2 * np.cos(2 * k * theta[1:-1])
-                    / (4 * k**2 - 1)
-                )
-
-        w[1:-1] = 2 * v / N
-
-        pesos.append(w / w.sum())
-
-    pesos_2d = np.outer(*pesos)
-
-    # ==========================================================
-    # Ordenação das coordenadas da malha GLC
-    # ==========================================================
-
-    idx_x = np.argsort(x_grid)
-    idx_y = np.argsort(y_grid)
-
-    x_plot = x_grid[idx_x]
-    y_plot = y_grid[idx_y]
-
-    MAX_CARGAS_VIS = min(10, n_cargas)
-
-    # ==========================================================
-    # Criação dos três painéis
-    # ==========================================================
+    eps = 1e-12
 
     fig = make_subplots(
         rows=1,
         cols=3,
         subplot_titles=(
-            "Potencial Elétrico Real (Método Espectral)",
-            "Potencial Elétrico Previsto (MLP)",
-            "Erro Absoluto"
+            "Potencial Elétrico Real",
+            "Potencial Elétrico Previsto",
+            "Erro Relativo (%)"
         ),
-        horizontal_spacing=0.12,
+        horizontal_spacing=0.12
     )
 
-    # ==========================================================
-    # Construção das curvas de nível por distribuição
-    # ==========================================================
+    titulos = []
 
-    for i_carga in range(MAX_CARGAS_VIS):
+    for i in range(n):
 
-        visivel = (i_carga == 0)
+        real = phi_true[i]
+        previsto = phi_pred[i]
 
-        potencial_real = phi_true[i_carga]
-        potencial_previsto = phi_pred[i_carga]
+        erro = previsto - real
 
-        erro_absoluto = np.abs(
-            potencial_real - potencial_previsto
-        )
+        erro_relativo = np.divide(
+            np.abs(erro),
+            np.abs(real),
+            out=np.full_like(real, np.nan, dtype=float),
+            where=np.abs(real) > eps
+        ) * 100
 
-        # Escala simétrica individual compartilhada entre
-        # o potencial real e o previsto.
+        norma_real = np.linalg.norm(real)
 
-        phi_vmax = max(
-            float(np.abs(potencial_real).max()),
-            float(np.abs(potencial_previsto).max()),
-            1e-12,
-        )
-
-        phi_vmin = -phi_vmax
-
-        # Escala independente para o erro absoluto.
-
-        erro_vmax = max(
-            float(erro_absoluto.max()),
-            1e-12,
-        )
-
-        # Ordenação das matrizes e transposição para o Plotly.
-        # As matrizes originais possuem organização (x, y).
-        # O go.Contour espera organização (y, x).
-
-        z_real = potencial_real[np.ix_(idx_x, idx_y)].T
-
-        z_previsto = potencial_previsto[
-            np.ix_(idx_x, idx_y)
-        ].T
-
-        z_erro = erro_absoluto[
-            np.ix_(idx_x, idx_y)
-        ].T
-
-        # ======================================================
-        # Painel 1: potencial elétrico real
-        # ======================================================
-
-        fig.add_trace(
-            go.Contour(
-                x=x_plot,
-                y=y_plot,
-                z=z_real,
-
-                colorscale="RdBu_r",
-                zmin=phi_vmin,
-                zmax=phi_vmax,
-                zauto=False,
-
-                autocontour=False,
-
-                contours=dict(
-                    start=phi_vmin,
-                    end=phi_vmax,
-                    size=(phi_vmax - phi_vmin) / 20,
-                    coloring="fill",
-                    showlines=True,
-                ),
-
-                line=dict(
-                    width=0.5,
-                    color="rgba(0, 0, 0, 0.25)",
-                    smoothing=0,
-                ),
-
-                showscale=False,
-                visible=visivel,
-                showlegend=False,
-
-                name=f"Potencial real {i_carga}",
-
-                hovertemplate=(
-                    "<b>Potencial Elétrico Real</b><br>"
-                    "x = %{x:.3f}<br>"
-                    "y = %{y:.3f}<br>"
-                    "φ̃ = %{z:.6e}<br>"
-                    "<extra></extra>"
-                ),
-            ),
-            row=1,
-            col=1,
-        )
-
-        # ======================================================
-        # Painel 2: potencial elétrico previsto
-        # ======================================================
-
-        fig.add_trace(
-            go.Contour(
-                x=x_plot,
-                y=y_plot,
-                z=z_previsto,
-
-                colorscale="RdBu_r",
-                zmin=phi_vmin,
-                zmax=phi_vmax,
-                zauto=False,
-
-                autocontour=False,
-
-                contours=dict(
-                    start=phi_vmin,
-                    end=phi_vmax,
-                    size=(phi_vmax - phi_vmin) / 20,
-                    coloring="fill",
-                    showlines=True,
-                ),
-
-                line=dict(
-                    width=0.5,
-                    color="rgba(0, 0, 0, 0.25)",
-                    smoothing=0,
-                ),
-
-                showscale=True,
-
-                colorbar=dict(
-                    title="φ̃(x,y)",
-                    x=0.65,
-                    xanchor="left",
-                    len=0.70,
-                    thickness=15,
-                    tickformat=".2e",
-                ),
-
-                visible=visivel,
-                showlegend=False,
-
-                name=f"Potencial previsto {i_carga}",
-
-                hovertemplate=(
-                    "<b>Potencial Elétrico Previsto</b><br>"
-                    "x = %{x:.3f}<br>"
-                    "y = %{y:.3f}<br>"
-                    "φ̃ = %{z:.6e}<br>"
-                    "<extra></extra>"
-                ),
-            ),
-            row=1,
-            col=2,
-        )
-
-        # ======================================================
-        # Painel 3: erro absoluto
-        # ======================================================
-
-        fig.add_trace(
-            go.Contour(
-                x=x_plot,
-                y=y_plot,
-                z=z_erro,
-
-                colorscale="Viridis",
-                zmin=0,
-                zmax=erro_vmax,
-                zauto=False,
-
-                autocontour=False,
-
-                contours=dict(
-                    start=0,
-                    end=erro_vmax,
-                    size=erro_vmax / 20,
-                    coloring="fill",
-                    showlines=True,
-                ),
-
-                line=dict(
-                    width=0.5,
-                    color="rgba(0, 0, 0, 0.25)",
-                    smoothing=0,
-                ),
-
-                showscale=True,
-
-                colorbar=dict(
-                    title="Erro absoluto",
-                    x=1.02,
-                    xanchor="left",
-                    len=0.70,
-                    thickness=15,
-                    tickformat=".2e",
-                ),
-
-                visible=visivel,
-                showlegend=False,
-
-                name=f"Erro absoluto {i_carga}",
-
-                hovertemplate=(
-                    "<b>Erro Absoluto</b><br>"
-                    "x = %{x:.3f}<br>"
-                    "y = %{y:.3f}<br>"
-                    "|φ̃ real − φ̃ previsto| = %{z:.6e}<br>"
-                    "<extra></extra>"
-                ),
-            ),
-            row=1,
-            col=3,
-        )
-
-    # ==========================================================
-    # Métricas individuais por distribuição
-    # ==========================================================
-
-    def _metricas_carga(i_carga):
-
-        y_true = phi_true[i_carga].flatten()
-        y_pred = phi_pred[i_carga].flatten()
-
-        rmse = float(
-            np.sqrt(mean_squared_error(y_true, y_pred))
-        )
-
-        r2 = (
-            float(r2_score(y_true, y_pred))
-            if np.ptp(y_true) > 0
+        erro_relativo_l2 = (
+            100 * np.linalg.norm(erro) / norma_real
+            if norma_real > eps
             else np.nan
         )
 
-        wrmse = float(
-            np.sqrt(
-                np.sum(
-                    pesos_2d
-                    * (
-                        phi_pred[i_carga]
-                        - phi_true[i_carga]
-                    )**2
-                )
+        rmse = np.sqrt(
+            mean_squared_error(
+                real.ravel(),
+                previsto.ravel()
             )
         )
 
-        erro_maximo = float(
-            np.abs(
-                phi_pred[i_carga]
-                - phi_true[i_carga]
-            ).max()
+        r2 = (
+            r2_score(real.ravel(), previsto.ravel())
+            if np.ptp(real) > eps
+            else np.nan
         )
 
-        return rmse, wrmse, r2, erro_maximo
+        real_ord = real[np.ix_(ix, iy)].T
+        previsto_ord = previsto[np.ix_(ix, iy)].T
 
-    # ==========================================================
-    # Subtítulo com identificação e métricas
-    # ==========================================================
+        erro_ord = erro_relativo[np.ix_(ix, iy)].T
 
-    def _subtitulo_carga(i_carga):
-
-        rmse, wrmse, r2, erro_maximo = _metricas_carga(
-            i_carga
+        limite_phi = max(
+            np.max(np.abs(real)),
+            np.max(np.abs(previsto)),
+            eps
         )
 
-        r2_texto = (
-            f"{r2:.6f}"
-            if np.isfinite(r2)
-            else "Indefinido"
+        erros_validos = erro_relativo[
+            np.isfinite(erro_relativo)
+        ]
+
+        limite_erro = (
+            max(np.max(erros_validos), eps)
+            if erros_validos.size > 0
+            else 1.0
         )
 
-        if hasattr(parametros_cargas, "iloc"):
+        parametros = parametros_cargas.iloc[i]
 
-            dados = parametros_cargas.iloc[i_carga]
+        carga_id = parametros.get('carga_id', i)
 
-            carga_id = dados.get("carga_id", i_carga)
-
-            configuracao = dados.get(
-                "configuracao_fisica", ""
-            )
-
-            n_componentes = dados.get(
-                "n_componentes", ""
-            )
-
-        else:
-
-            carga_id = parametros_cargas.get(
-                "carga_id", range(n_cargas)
-            )[i_carga]
-
-            configuracao = parametros_cargas.get(
-                "configuracao_fisica", [""] * n_cargas
-            )[i_carga]
-
-            n_componentes = parametros_cargas.get(
-                "n_componentes", [""] * n_cargas
-            )[i_carga]
-
-        return (
-            f"Distribuição {i_carga} | "
-            f"Carga ID: {carga_id} | "
-            f"Tipo: {configuracao} | "
-            f"K = {n_componentes}<br>"
-            f"RMSE = {rmse:.3e} | "
-            f"WRMSE = {wrmse:.3e} | "
-            f"R² = {r2_texto} | "
-            f"Erro máximo = {erro_maximo:.3e}"
+        configuracao = parametros.get(
+            'configuracao_fisica', ''
         )
 
-    # ==========================================================
-    # Menu interativo de seleção das distribuições
-    # ==========================================================
+        n_componentes = parametros.get(
+            'n_componentes', ''
+        )
 
-    n_tracos_dados = 3 * MAX_CARGAS_VIS
+        titulos.append(
+            f"{titulo}<br>"
+            f"Carga {carga_id} | "
+            f"{configuracao} | "
+            f"K = {n_componentes} | "
+            f"RMSE = {rmse:.4f} | "
+            f"R² = {r2:.6f} | "
+            f"Erro Relativo L2 = {erro_relativo_l2:.4f}%"
+        )
+
+        fig.add_trace(
+            go.Contour(
+                x=x,
+                y=y,
+                z=real_ord,
+                colorscale="RdBu_r",
+                zmin=-limite_phi,
+                zmax=limite_phi,
+                autocontour=False,
+                contours=dict(
+                    start=-limite_phi,
+                    end=limite_phi,
+                    size=2 * limite_phi / 20
+                ),
+                line=dict(width=0.5, smoothing=0),
+                showscale=False,
+                visible=(i == 0)
+            ),
+            row=1,
+            col=1
+        )
+
+        fig.add_trace(
+            go.Contour(
+                x=x,
+                y=y,
+                z=previsto_ord,
+                colorscale="RdBu_r",
+                zmin=-limite_phi,
+                zmax=limite_phi,
+                autocontour=False,
+                contours=dict(
+                    start=-limite_phi,
+                    end=limite_phi,
+                    size=2 * limite_phi / 20
+                ),
+                line=dict(width=0.5, smoothing=0),
+                colorbar=dict(
+                    title="Potencial",
+                    x=0.65
+                ),
+                showscale=True,
+                visible=(i == 0)
+            ),
+            row=1,
+            col=2
+        )
+
+        fig.add_trace(
+            go.Contour(
+                x=x,
+                y=y,
+                z=erro_ord,
+                colorscale="Viridis",
+                zmin=0,
+                zmax=limite_erro,
+                autocontour=False,
+                contours=dict(
+                    start=0,
+                    end=limite_erro,
+                    size=limite_erro / 20
+                ),
+                line=dict(width=0.5, smoothing=0),
+                connectgaps=False,
+                colorbar=dict(
+                    title="Erro Relativo (%)",
+                    x=1.02
+                ),
+                showscale=True,
+                visible=(i == 0)
+            ),
+            row=1,
+            col=3
+        )
 
     botoes = []
 
-    for i_carga in range(MAX_CARGAS_VIS):
+    for i in range(n):
 
-        visibilidade = [False] * n_tracos_dados
+        visibilidade = [False] * (3 * n)
 
-        visibilidade[3 * i_carga] = True
-        visibilidade[3 * i_carga + 1] = True
-        visibilidade[3 * i_carga + 2] = True
+        visibilidade[3 * i:3 * i + 3] = [
+            True, True, True
+        ]
 
         botoes.append(
             dict(
-                label=f"Distribuição {i_carga}",
-
+                label=f"Distribuição {i}",
                 method="update",
-
                 args=[
-                    {
-                        "visible": visibilidade
-                    },
-                    {
-                        "title.text": (
-                            f"<span style='font-size:20px; "
-                            f"font-weight:bold;'>{titulo}</span>"
-                            f"<br><br>"
-                            f"<span style='font-size:14px; "
-                            f"color:#555555;'>"
-                            f"{_subtitulo_carga(i_carga)}"
-                            f"</span>"
-                        )
-                    }
-                ],
+                    {"visible": visibilidade},
+                    {"title": titulos[i]}
+                ]
             )
         )
 
-    # ==========================================================
-    # Configuração do layout
-    # ==========================================================
-
     fig.update_layout(
-
         title=dict(
-            text=(
-                f"<span style='font-size:20px; "
-                f"font-weight:bold;'>{titulo}</span>"
-                f"<br><br>"
-                f"<span style='font-size:14px; "
-                f"color:#555555;'>"
-                f"{_subtitulo_carga(0)}</span>"
-            ),
-            x=0.5,
-            y=0.97,
-            xanchor="center",
-            font=dict(size=20),
+            text=titulos[0],
+            x=0.5
         ),
-
-        updatemenus=[
-            dict(
-                type="dropdown",
-                buttons=botoes,
-                direction="down",
-                x=1.0,
-                y=1.12,
-                xanchor="right",
-                yanchor="top",
-                showactive=True,
-                bgcolor="white",
-                bordercolor="black",
-                font=dict(size=13),
-            )
-        ],
-
         width=1800,
         height=750,
-
-        hovermode="closest",
-
-        plot_bgcolor="white",
-        paper_bgcolor="white",
-
-        margin=dict(
-            t=200,
-            r=150,
-            b=70,
-            l=70,
-        ),
+        template="plotly_white",
+        updatemenus=[
+            dict(
+                buttons=botoes,
+                direction="down",
+                x=1.02,
+                y=1.00,
+                xanchor="left",
+                yanchor="top",
+                showactive=True
+            )
+        ]
     )
-
-    # ==========================================================
-    # Configuração dos eixos espaciais
-    # ==========================================================
 
     for col in range(1, 4):
 
-        eixo_x = "x" if col == 1 else f"x{col}"
-
         fig.update_xaxes(
             title_text="x",
-            range=[x_plot.min(), x_plot.max()],
-            showgrid=False,
-            zeroline=False,
-            constrain="domain",
             row=1,
-            col=col,
+            col=col
         )
 
         fig.update_yaxes(
             title_text="y",
-            range=[y_plot.min(), y_plot.max()],
-            scaleanchor=eixo_x,
+            scaleanchor="x" if col == 1 else f"x{col}",
             scaleratio=1,
-            showgrid=False,
-            zeroline=False,
-            constrain="domain",
             row=1,
-            col=col,
+            col=col
         )
 
     return fig
@@ -1861,69 +1464,105 @@ def cria_grafico_real_previsto_mlp(
     titulo="Previsões do Modelo MLP",
     pesos_espaciais=None
 ):
-    """
-    Cria uma figura com dois painéis lado a lado:
-      - esquerda: dispersão real vs. previsto (y=x)
-      - direita:  dispersão do erro absoluto |previsto − real| em função
-                  do valor real φ̃
 
-    Cada linha de `predictions` e `y_true` corresponde a uma distribuição de
-    carga completa (malha inteira achatada). Os arrays são achatados para
-    agregação visual ponto a ponto de todas as cargas × todos os pontos da
-    malha.
-    """
+    predictions = np.asarray(predictions, dtype=float)
+    y_true = np.asarray(y_true, dtype=float)
 
-    predictions = np.asarray(predictions)
-    y_true = np.asarray(y_true)
     if predictions.shape != y_true.shape or not y_true.size:
         raise ValueError("Previsões e alvos incompatíveis.")
-    y_pred_flat = predictions.flatten() if predictions.ndim > 1 else predictions
-    y_true_flat = y_true.flatten()     if y_true.ndim     > 1 else y_true
 
-    # erro absoluto ponto a ponto
-    erro_absoluto = np.abs(y_pred_flat - y_true_flat)
+    y_pred_flat = predictions.ravel()
+    y_true_flat = y_true.ravel()
 
-    rmse = float(np.sqrt(mean_squared_error(y_true_flat, y_pred_flat)))
-    r2   = float(r2_score(y_true_flat, y_pred_flat))
+    eps = 1e-12
 
-    texto_wrmse = ""
-    if pesos_espaciais is not None:
-        w = np.asarray(pesos_espaciais, dtype=float).ravel()
-        if y_true.ndim != 2 or w.size != y_true.shape[1] or not np.isfinite(w).all() or np.any(w < 0) or w.sum() <= 0:
-            raise ValueError("Pesos incompatíveis com os vetores da malha.")
-        wrmse = np.sqrt(np.mean(np.sum((predictions-y_true)**2 * (w/w.sum()), axis=1)))
-        texto_wrmse = f" | WRMSE: {wrmse:.4e}"
+    erro = y_pred_flat - y_true_flat
 
-    # Limite apenas visual; métricas calculadas sobre todos os pontos.
-    idx = np.linspace(0, y_true_flat.size-1, min(100000, y_true_flat.size), dtype=int)
-    fig = make_subplots(
-        rows=1, cols=2,
-        subplot_titles=("Real vs. Previsto",
-                        "Erro Absoluto vs. Valor Real"),
-        horizontal_spacing=0.12,
+    erro_relativo = np.divide(
+        np.abs(erro),
+        np.abs(y_true_flat),
+        out=np.full_like(y_true_flat, np.nan),
+        where=np.abs(y_true_flat) > eps
+    ) * 100
+
+    norma_real = np.linalg.norm(y_true_flat)
+
+    erro_relativo_l2 = (
+        100 * np.linalg.norm(erro) / norma_real
+        if norma_real > eps else np.nan
     )
 
-    # -----------------------------------------------------------------
-    # dispersão real vs. previsto
-    # -----------------------------------------------------------------
+    rmse = np.sqrt(mean_squared_error(y_true_flat, y_pred_flat))
+    r2 = r2_score(y_true_flat, y_pred_flat)
+
+    texto_wrmse = ""
+
+    if pesos_espaciais is not None:
+
+        w = np.asarray(pesos_espaciais, dtype=float).ravel()
+
+        if (
+            y_true.ndim != 2
+            or w.size != y_true.shape[1]
+            or not np.isfinite(w).all()
+            or np.any(w < 0)
+            or w.sum() <= 0
+        ):
+            raise ValueError("Pesos incompatíveis com os vetores da malha.")
+
+        wrmse = np.sqrt(
+            np.mean(
+                np.sum(
+                    (predictions - y_true)**2 * (w / w.sum()),
+                    axis=1
+                )
+            )
+        )
+
+        texto_wrmse = f" | WRMSE: {wrmse:.4e}"
+
+    idx = np.linspace(
+        0,
+        y_true_flat.size - 1,
+        min(100000, y_true_flat.size),
+        dtype=int
+    )
+
+    idx_erro = idx[np.isfinite(erro_relativo[idx])]
+
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        subplot_titles=(
+            "Real vs. Previsto",
+            "Erro Relativo vs. Valor Real"
+        ),
+        horizontal_spacing=0.12
+    )
+
     fig.add_trace(
         go.Scattergl(
             x=y_true_flat[idx],
             y=y_pred_flat[idx],
             mode='markers',
             name='Real vs. Previsto',
-            marker=dict(color='#BF360C', size=3, opacity=0.5, symbol='circle'),
-            hovertemplate=(
-                "Real: %{x:.3e}<br>" +
-                "Previsto: %{y:.3e}<br>" +
-                "<extra></extra>"
+            marker=dict(
+                color='#BF360C',
+                size=3,
+                opacity=0.5,
+                symbol='circle'
             ),
+            hovertemplate=(
+                "Real: %{x:.3e}<br>"
+                "Previsto: %{y:.3e}<extra></extra>"
+            )
         ),
-        row=1, col=1,
+        row=1,
+        col=1
     )
 
-    min_val = float(min(y_true_flat.min(), y_pred_flat.min()))
-    max_val = float(max(y_true_flat.max(), y_pred_flat.max()))
+    min_val = min(y_true_flat.min(), y_pred_flat.min())
+    max_val = max(y_true_flat.max(), y_pred_flat.max())
 
     fig.add_trace(
         go.Scatter(
@@ -1932,76 +1571,95 @@ def cria_grafico_real_previsto_mlp(
             mode='lines',
             name='Referência (y=x)',
             line=dict(color='#1B5E20', width=2, dash='dot'),
-            hovertemplate='Referência: %{x:.3e}<extra></extra>',
+            hovertemplate='Referência: %{x:.3e}<extra></extra>'
         ),
-        row=1, col=1,
+        row=1,
+        col=1
     )
 
-    # -----------------------------------------------------------------
-    # erro absoluto vs. valor real
-    # -----------------------------------------------------------------
     fig.add_trace(
         go.Scattergl(
-            x=y_true_flat[idx],
-            y=erro_absoluto[idx],
+            x=y_true_flat[idx_erro],
+            y=erro_relativo[idx_erro],
             mode='markers',
-            name='Erro Absoluto vs. φ̃ real',
-            marker=dict(color='#1565C0', size=3, opacity=0.5, symbol='diamond'),
-            hovertemplate=(
-                "φ̃ real: %{x:.3e}<br>" +
-                "Erro absoluto: %{y:.3e}<br>" +
-                "<extra></extra>"
+            name='Erro Relativo vs. φ̃ real',
+            marker=dict(
+                color='#1565C0',
+                size=3,
+                opacity=0.5,
+                symbol='diamond'
             ),
+            hovertemplate=(
+                "φ̃ real: %{x:.3e}<br>"
+                "Erro Relativo: %{y:.4f}%<extra></extra>"
+            )
         ),
-        row=1, col=2,
+        row=1,
+        col=2
     )
 
     fig.update_layout(
         title=dict(
-            text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>"
-                 f"<span style='font-size:20px; color:#555555;'>"
-                 f"<sup>RMSE: {rmse:.4e}{texto_wrmse} | R²: {r2:.4f}</sup></span>",
+            text=(
+                f"<b>{titulo}</b><br><br>"
+                f"<sup>RMSE: {rmse:.4e}{texto_wrmse} | "
+                f"R²: {r2:.4f} | "
+                f"Erro Relativo L2: {erro_relativo_l2:.4f}%</sup>"
+            ),
             x=0.5,
             y=0.95,
-            font=dict(size=20),
+            font=dict(size=20)
         ),
         width=1500,
         height=700,
         legend=dict(
             title="Legenda",
-            x=1.02, y=0.95,
-            xanchor="left", yanchor="top",
+            x=1.02,
+            y=0.95,
+            xanchor="left",
+            yanchor="top",
             bgcolor='rgba(255, 255, 255, 0.9)',
             bordercolor='black',
             borderwidth=1,
-            font=dict(size=14),
-            itemclick="toggle",
-            itemdoubleclick="toggleothers",
+            font=dict(size=14)
         ),
         hovermode='closest',
         plot_bgcolor='white',
         paper_bgcolor='white',
-        margin=dict(t=140, r=160, b=60, l=60),
+        margin=dict(t=140, r=160, b=60, l=60)
     )
 
-    # eixos do painel 1
-    fig.update_xaxes(title_text="φ̃ (x,y) Real", row=1, col=1,
-                     showgrid=False, zeroline=True,
-                     zerolinecolor='darkgray', zerolinewidth=1,
-                     title_font=dict(size=14), tickfont=dict(size=12))
-    fig.update_yaxes(title_text="φ̃ (x,y) Previsto", row=1, col=1,
-                     showgrid=False, zeroline=True,
-                     zerolinecolor='darkgray', zerolinewidth=1,
-                     scaleanchor="x", scaleratio=1,
-                     title_font=dict(size=14), tickfont=dict(size=12))
+    fig.update_xaxes(
+        title_text="φ̃ (x,y) Real",
+        row=1, col=1,
+        showgrid=False,
+        zeroline=True,
+        zerolinecolor='darkgray'
+    )
 
-    # eixos do painel 2
-    fig.update_xaxes(title_text="φ̃ (x,y) Real", row=1, col=2,
-                     showgrid=True, gridcolor='lightgray',
-                     title_font=dict(size=14), tickfont=dict(size=12))
-    fig.update_yaxes(title_text="Erro Absoluto", row=1, col=2,
-                     showgrid=True, gridcolor='lightgray',
-                     title_font=dict(size=14), tickfont=dict(size=12),
-                     type='linear')
+    fig.update_yaxes(
+        title_text="φ̃ (x,y) Previsto",
+        row=1, col=1,
+        showgrid=False,
+        zeroline=True,
+        zerolinecolor='darkgray',
+        scaleanchor="x",
+        scaleratio=1
+    )
+
+    fig.update_xaxes(
+        title_text="φ̃ (x,y) Real",
+        row=1, col=2,
+        showgrid=True,
+        gridcolor='lightgray'
+    )
+
+    fig.update_yaxes(
+        title_text="Erro Relativo (%)",
+        row=1, col=2,
+        showgrid=True,
+        gridcolor='lightgray',
+        type='linear'
+    )
 
     return fig

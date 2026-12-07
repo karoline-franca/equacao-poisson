@@ -238,19 +238,15 @@ def _seleciona_10(rho_max, n_comp, categorias=None):
 
     if categorias is not None:
 
+        categorias = np.asarray(categorias)
+
         for categoria in np.unique(categorias):
 
-            indices = np.where(
-                categorias == categoria
-            )[0]
+            indices = np.where(categorias == categoria)[0]
 
-            ordenados = indices[
-                np.argsort(rho_max[indices])
-            ]
+            ordenados = indices[np.argsort(rho_max[indices])]
 
-            picks.append(
-                int(ordenados[len(ordenados) // 2])
-            )
+            picks.append(int(ordenados[len(ordenados) // 2]))
 
     picks.extend([
         int(ordem[0]),
@@ -265,11 +261,21 @@ def _seleciona_10(rho_max, n_comp, categorias=None):
 
     for q in (0.2, 0.4, 0.6, 0.8):
 
-        picks.append(
-            int(ordem[int(q * (n - 1))])
-        )
+        picks.append(int(ordem[int(q * (n - 1))]))
 
     picks = list(dict.fromkeys(picks))
+
+    nulas = [i for i in picks if rho_max[i] == 0]
+
+    picks = [i for i in picks if i not in nulas[1:]]
+
+    for i in ordem:
+
+        if len(picks) >= 10:
+            break
+
+        if i not in picks and rho_max[i] > 0:
+            picks.append(int(i))
 
     return picks[:10]
 
