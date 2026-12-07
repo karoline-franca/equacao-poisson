@@ -7,8 +7,8 @@ densidade_carga:
   parametros:
 
     # intensidade e sinal das cargas
-    amplitude_min: -3.0
-    amplitude_max:  3.0
+    amplitude_min: -0.28
+    amplitude_max:  0.28
 
     # espalhamento espacial no eixo local x
     sigma_x_min: 3.0
