@@ -56,12 +56,14 @@ solver:
     ymax: 80.0
 
   nao_linearidade:
+    metodo_iterativo: picard # newton_raphson, picard
     lambda: 0.0
-    max_iteracoes: 50
+    max_iteracoes: 500
     tolerancia: 1.0e-8
+    relaxacao: 0.1
 
   acoplamento:
-    alpha: 1.0e-4
+    alpha: 0.0
 
 validacao_fisica:
   tolerancias:
@@ -71,7 +73,7 @@ validacao_fisica:
 seed: 42
 
 mlp:
-  hidden_dims: []
+  hidden_dims: [128, 256, 128]
   activation: "tanh"
 
   batch_size: 32

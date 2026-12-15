@@ -45,1041 +45,136 @@ def viridis_deslocado(i_carga):
     return escala
 
 def cria_grafico_2d(solucao):
-
-    n_cargas = solucao['n_cargas']
-    N = solucao['N']
-
-    x = np.asarray(solucao['x'])
-    y = np.asarray(solucao['y'])
-
-    cargas = np.asarray(solucao['cargas'])
-    potenciais = np.asarray(solucao['potencial'])
-
-    if cargas.ndim == 4:
-        if cargas.shape != (n_cargas, 2, N + 1, N + 1) or potenciais.shape != cargas.shape:
-            raise ValueError("Dimensão inválida dos campos acoplados.")
-        ids = solucao.get('carga_ids', list(range(n_cargas)))
-        configs = solucao.get('configuracoes_fisicas', ['Não informada'] * n_cargas)
-        solucao = dict(solucao)
-        solucao['carga_ids'] = [f"{ids[i]} | Campo {c+1}" for i in range(n_cargas) for c in range(2)]
-        solucao['configuracoes_fisicas'] = [str(configs[i][c] if isinstance(configs[i], (list, tuple, np.ndarray)) else configs[i]) for i in range(n_cargas) for c in range(2)]
-        n_cargas *= 2
-        cargas = cargas.reshape(n_cargas, N + 1, N + 1)
-        potenciais = potenciais.reshape(cargas.shape)
-
-    if n_cargas <= 0:
-        raise ValueError(
-            "Nenhuma distribuição disponível para visualização."
-        )
-
-    if cargas.shape != (n_cargas, N + 1, N + 1):
-        raise ValueError(
-            "Dimensão inválida das densidades de carga."
-        )
-
-    if potenciais.shape != cargas.shape:
-        raise ValueError(
-            "Dimensão inválida dos potenciais."
-        )
-
-    if not np.isfinite(cargas).all():
-        raise ValueError(
-            "Densidades contêm NaN ou infinito."
-        )
-
-    if not np.isfinite(potenciais).all():
-        raise ValueError(
-            "Potenciais contêm NaN ou infinito."
-        )
-
-    carga_ids = solucao.get(
-        'carga_ids',
-        list(range(n_cargas))
-    )
-
-    configuracoes = solucao.get(
-        'configuracoes_fisicas',
-        ['Não informada'] * n_cargas
-    )
-
-    ix = np.argsort(x)
-    iy = np.argsort(y)
-
-    x = x[ix]
-    y = y[iy]
-
-    eps = 1e-12
-
-    rho_lim = max(
-        float(np.abs(cargas).max()),
-        eps
-    )
-
-    phi_lim = max(
-        float(np.abs(potenciais).max()),
-        eps
-    )
-
-    fig = make_subplots(
-
-        rows=1,
-        cols=2,
-
-        subplot_titles=(
-            "Densidade de Carga ρ̃(x,y)",
-            "Potencial Elétrico φ̃(x,y)"
-        ),
-
-        horizontal_spacing=0.20,
-    )
-
-    limites_globais = []
-    limites_individuais = []
-
-    for i_carga in range(n_cargas):
-
-        rho_plano = cargas[i_carga][np.ix_(ix, iy)]
-        phi_plano = potenciais[i_carga][np.ix_(ix, iy)]
-
-        visivel = (i_carga == 0)
-
-        carga_id = carga_ids[i_carga]
-        configuracao = configuracoes[i_carga]
-
-        rho_individual = max(
-            float(np.abs(rho_plano).max()),
-            eps
-        )
-
-        phi_individual = max(
-            float(np.abs(phi_plano).max()),
-            eps
-        )
-
-        limites_globais.extend([
-            rho_lim,
-            phi_lim
-        ])
-
-        limites_individuais.extend([
-            rho_individual,
-            phi_individual
-        ])
-
-        fig.add_trace(
-
-            go.Contour(
-
-                x=x,
-                y=y,
-                z=rho_plano.T,
-
-                colorscale="RdBu_r",
-
-                zmin=-rho_lim,
-                zmax=rho_lim,
-                zauto=False,
-
-                contours=dict(
-                    coloring='heatmap',
-                    showlabels=False
-                ),
-
-                ncontours=20,
-
-                line=dict(
-                    width=0.5,
-                    color='rgba(80,80,80,0.35)'
-                ),
-
-                colorbar=dict(
-                    title="ρ̃(x,y)",
-                    x=-0.08,
-                    len=0.75,
-                    xanchor="right",
-                    tickformat=".2e",
-                    thickness=18,
-                ),
-
-                name=f"Densidade de carga {carga_id}",
-
-                showlegend=False,
-                showscale=True,
-                visible=visivel,
-
-                hovertemplate=(
-
-                    f"<b>Densidade de carga {carga_id}</b><br>"
-                    f"Configuração: {configuracao}<br>"
-
-                    "x = %{x:.3f}<br>"
-                    "y = %{y:.3f}<br>"
-                    "ρ̃ = %{z:.3e}<br>"
-
-                    "<extra></extra>"
-                ),
-            ),
-
-            row=1,
-            col=1,
-        )
-
-        fig.add_trace(
-
-            go.Contour(
-
-                x=x,
-                y=y,
-                z=phi_plano.T,
-
-                colorscale="RdBu_r",
-
-                zmin=-phi_lim,
-                zmax=phi_lim,
-                zauto=False,
-
-                contours=dict(
-                    coloring='heatmap',
-                    showlabels=False
-                ),
-
-                ncontours=20,
-
-                line=dict(
-                    width=0.5,
-                    color='rgba(80,80,80,0.35)'
-                ),
-
-                colorbar=dict(
-                    title="φ̃(x,y)",
-                    x=1.05,
-                    len=0.75,
-                    xanchor="left",
-                    tickformat=".2e",
-                    thickness=18,
-                ),
-
-                name=f"Potencial elétrico {carga_id}",
-
-                showlegend=False,
-                showscale=True,
-                visible=visivel,
-
-                hovertemplate=(
-
-                    f"<b>Potencial elétrico {carga_id}</b><br>"
-                    f"Configuração: {configuracao}<br>"
-
-                    "x = %{x:.3f}<br>"
-                    "y = %{y:.3f}<br>"
-                    "φ̃ = %{z:.3e}<br>"
-
-                    "<extra></extra>"
-                ),
-            ),
-
-            row=1,
-            col=2,
-        )
-
-    Xg, Yg = np.meshgrid(
-        x,
-        y,
-        indexing='ij'
-    )
-
-    for coluna in (1, 2):
-
-        fig.add_trace(
-
-            go.Scatter(
-
-                x=Xg.ravel(),
-                y=Yg.ravel(),
-
-                mode='markers',
-
-                marker=dict(
-                    size=2,
-                    color='black',
-                    opacity=0.35,
-                ),
-
-                name='Malha uniforme',
-
-                showlegend=False,
-                hoverinfo='skip',
-                visible=False,
-            ),
-
-            row=1,
-            col=coluna,
-        )
-
-    n_tracos_dados = 2 * n_cargas
-
-    botoes_cargas = []
-
-    for i_carga in range(n_cargas):
-
-        carga_id = carga_ids[i_carga]
-        configuracao = configuracoes[i_carga]
-
-        visibilidade = [False] * n_tracos_dados
-
-        visibilidade[2 * i_carga] = True
-        visibilidade[2 * i_carga + 1] = True
-
-        botoes_cargas.append(dict(
-
-            label=f"Carga {carga_id}",
-
-            method="update",
-
-            args=[
-
-                {
-                    "visible": visibilidade
-                },
-
-                {
-                    "title.text": (
-                        "<b>Densidade de Carga e "
-                        "Potencial Elétrico</b><br>"
-
-                        f"Carga {carga_id} | "
-                        f"{configuracao} | "
-                        f"Grau N = {N}"
-                    )
-                },
-
-                list(range(n_tracos_dados)),
-            ],
-        ))
-
-    botoes_escalas = [
-
-        dict(
-
-            label="Escala global",
-
-            method="restyle",
-
-            args=[
-
-                {
-                    "zmin": [
-                        -v for v in limites_globais
-                    ],
-
-                    "zmax": limites_globais,
-                },
-
-                list(range(n_tracos_dados)),
-            ],
-        ),
-
-        dict(
-
-            label="Escala individual",
-
-            method="restyle",
-
-            args=[
-
-                {
-                    "zmin": [
-                        -v for v in limites_individuais
-                    ],
-
-                    "zmax": limites_individuais,
-                },
-
-                list(range(n_tracos_dados)),
-            ],
-        ),
+    x, y = map(np.asarray, (solucao['x'], solucao['y']))
+    rho, phi = map(np.asarray, (solucao['cargas'], solucao['potencial']))
+    if rho.ndim == 3:
+        rho, phi = rho[:, None], phi[:, None]
+    n, c = rho.shape[:2]
+    if not n or c not in (1, 2) or rho.shape != phi.shape or rho.shape[2:] != (len(x), len(y)):
+        raise ValueError('Dimensões incompatíveis.')
+    if not np.isfinite(rho).all() or not np.isfinite(phi).all():
+        raise ValueError('Campos não finitos.')
+    ids = solucao.get('carga_ids', list(range(n)))
+    configs = solucao.get('configuracoes_fisicas', ['Não informada'] * n)
+    ix, iy = np.argsort(x), np.argsort(y)
+    x, y = x[ix], y[iy]
+    fig = make_subplots(rows=c, cols=2, subplot_titles=[f'{s} (Equação {j+1})' for j in range(c) for s in ('Densidade ρ̃', 'Potencial φ̃')])
+    globais = [max(float(np.abs(a).max()), 1e-12) for a in (rho, phi)]
+    limites = [[], []]
+    for i in range(n):
+        locais = [max(float(np.abs(a[i]).max()), 1e-12) for a in (rho, phi)]
+        for j in range(c):
+            for k, a in enumerate((rho, phi)):
+                fig.add_trace(go.Contour(x=x, y=y, z=a[i,j][np.ix_(ix,iy)].T,
+                    colorscale='RdBu_r', zmin=-globais[k], zmax=globais[k], zauto=False,
+                    ncontours=20, showscale=j==0, visible=i==0,
+                    colorbar=dict(title=('ρ̃','φ̃')[k], x=(0.46,1.02)[k], len=0.8),
+                    hovertemplate='x=%{x:.3f}<br>y=%{y:.3f}<br>Valor=%{z:.3e}<extra></extra>'), row=j+1, col=k+1)
+                limites[0].append(globais[k]); limites[1].append(locais[k])
+    X, Y = np.meshgrid(x,y,indexing='ij')
+    for j in range(c):
+        for k in range(2):
+            fig.add_trace(go.Scatter(x=X.ravel(),y=Y.ravel(),mode='markers',marker=dict(size=2,color='black',opacity=.35),visible=False,showlegend=False,hoverinfo='skip'),row=j+1,col=k+1)
+    t = 2*c*n
+    titulos = [
+        f'<b>Densidades de Carga e Potenciais Elétricos</b><br>'
+        f'<sup>Sistema {ids[i]} | {configs[i]} | N = {solucao["N"]}</sup>'
+        for i in range(n)
     ]
-
-    indices_malha = [
-        n_tracos_dados,
-        n_tracos_dados + 1
-    ]
-
-    botoes_malha = [
-
-        dict(
-            label="Ocultar malha",
-
-            method="restyle",
-
-            args=[
-                {"visible": False},
-                indices_malha
-            ],
-        ),
-
-        dict(
-            label="Exibir malha",
-
-            method="restyle",
-
-            args=[
-                {"visible": True},
-                indices_malha
-            ],
-        ),
-    ]
-
+    botoes = [dict(label=f'Sistema {ids[i]}',method='update',args=[{'visible':[q//(2*c)==i for q in range(t)]},{'title.text':titulos[i]},list(range(t))]) for i in range(n)]
+    escalas = [dict(label=s,method='restyle',args=[{'zmin':[-v for v in lim],'zmax':lim},list(range(t))]) for s,lim in zip(('Escala global','Escala individual'),limites)]
+    malha = [dict(label=s,method='restyle',args=[{'visible':v},list(range(t,t+2*c))]) for s,v in [('Ocultar malha',False),('Exibir malha',True)]]
     fig.update_layout(
-
         title=dict(
-
-            text=(
-                "<b>Densidade de Carga e "
-                "Potencial Elétrico</b><br>"
-
-                f"Carga {carga_ids[0]} | "
-                f"{configuracoes[0]} | "
-                f"Grau N = {N}"
-            ),
-
-            x=0.50,
-            y=0.97,
-
-            font=dict(size=20),
+            text=titulos[0],
+            x=0.5,
+            y=0.98,
+            font=dict(size=22)
         ),
-
+        template='plotly_white',
+        width=1600,
+        height=550*c+150,
+        margin=dict(t=150, r=320),
         updatemenus=[
-
             dict(
-
-                type="dropdown",
-                buttons=botoes_cargas,
-
-                direction="down",
-
-                x=0.0,
-                y=1.17,
-
-                xanchor="left",
-                yanchor="top",
-
-                showactive=True,
-
-                bgcolor="white",
-                bordercolor="black",
-
-                font=dict(size=13),
-            ),
-
-            dict(
-
-                type="dropdown",
-                buttons=botoes_escalas,
-
-                direction="down",
-
-                x=0.40,
-                y=1.17,
-
-                xanchor="left",
-                yanchor="top",
-
-                showactive=True,
-
-                bgcolor="white",
-                bordercolor="black",
-
-                font=dict(size=13),
-            ),
-
-            dict(
-
-                type="dropdown",
-                buttons=botoes_malha,
-
-                direction="down",
-
-                x=0.78,
-                y=1.17,
-
-                xanchor="left",
-                yanchor="top",
-
-                showactive=True,
-
-                bgcolor="white",
-                bordercolor="black",
-
-                font=dict(size=13),
-            ),
-        ],
-
-        width=1700,
-        height=800,
-
-        hovermode='closest',
-
-        plot_bgcolor='white',
-        paper_bgcolor='white',
-
-        margin=dict(
-            t=190,
-            r=180,
-            b=60,
-            l=180,
-        ),
+                buttons=b,
+                x=1.15,
+                y=1.0-k*0.07,
+                xanchor='left',
+                yanchor='top',
+                direction='down',
+                font=dict(size=16)
+            )
+            for k, b in enumerate((botoes, escalas, malha))
+        ]
     )
-
-    fig.update_xaxes(
-
-        title_text="x",
-
-        showgrid=False,
-        zeroline=False,
-
-        title_font=dict(size=16),
-        tickfont=dict(size=14),
-
-        range=[x.min(), x.max()],
-
-        constrain="domain",
-
-        row=1,
-        col=1,
-    )
-
-    fig.update_yaxes(
-
-        title_text="y",
-
-        showgrid=False,
-        zeroline=False,
-
-        title_font=dict(size=16),
-        tickfont=dict(size=14),
-
-        range=[y.min(), y.max()],
-
-        scaleanchor="x",
-        scaleratio=1,
-
-        constrain="domain",
-
-        row=1,
-        col=1,
-    )
-
-    fig.update_xaxes(
-
-        title_text="x",
-
-        showgrid=False,
-        zeroline=False,
-
-        title_font=dict(size=16),
-        tickfont=dict(size=14),
-
-        range=[x.min(), x.max()],
-
-        constrain="domain",
-
-        row=1,
-        col=2,
-    )
-
-    fig.update_yaxes(
-
-        title_text="y",
-
-        showgrid=False,
-        zeroline=False,
-
-        title_font=dict(size=16),
-        tickfont=dict(size=14),
-
-        range=[y.min(), y.max()],
-
-        scaleanchor="x2",
-        scaleratio=1,
-
-        constrain="domain",
-
-        row=1,
-        col=2,
-    )
-
+    for j in range(c):
+        for k in range(2):
+            q=2*j+k+1
+            fig.update_xaxes(title_text='x',row=j+1,col=k+1,constrain='domain')
+            fig.update_yaxes(title_text='y',scaleanchor='x' if q==1 else f'x{q}',scaleratio=1,row=j+1,col=k+1)
     return fig
 
-def cria_grafico_distribuicao_max_rho(
-    cargas_train, cargas_val, cargas_test,
-    parametros_carga,
-    amplitudes_carga,
-    titulo="Distribuição das Amplitudes Máximas de Densidade de Carga por Conjunto"
-):
-
-    n_train = len(cargas_train)
-    n_val   = len(cargas_val)
-    n_test  = len(cargas_test)
-    total   = n_train + n_val + n_test
-
-    todas_amplitudes = np.abs(list(amplitudes_carga.values()))
-    amin = 0.0
-    amax = max(float(max(todas_amplitudes)), 1e-12)
-
-    def _coords_lista(cargas):
-        xs, ys, amps = [], [], []
-        for carga_id in cargas:
-            if hasattr(parametros_carga, 'loc'):
-                if 'carga_id' in parametros_carga.columns:
-                    row = parametros_carga.loc[parametros_carga['carga_id'] == carga_id].iloc[0]
+def cria_grafico_distribuicao_max_rho(cargas_train, cargas_val, cargas_test, parametros_carga, amplitudes_carga, titulo="Distribuição das Amplitudes Máximas de Densidade de Carga por Conjunto"):
+    conjuntos = (cargas_train, cargas_val, cargas_test)
+    nomes = ('Treino', 'Validação', 'Teste')
+    c = np.asarray(next(iter(amplitudes_carga.values()))).size
+    if c not in (1,2):
+        raise ValueError('Amplitudes incompatíveis.')
+    fig = make_subplots(rows=1,cols=c,subplot_titles=[f'Equação {j+1}' for j in range(c)])
+    limite = max(float(np.abs(list(amplitudes_carga.values())).max()),1e-12)
+    for j in range(c):
+        for ids,nome,simbolo,cor in zip(conjuntos,nomes,('circle','square','diamond'),('#2E7D32','#0D47A1','#F57F17')):
+            xs,ys,amps=[],[],[]
+            for i in ids:
+                if hasattr(parametros_carga,'loc'):
+                    if 'campo_id' in parametros_carga.columns:
+                        row=parametros_carga.loc[(parametros_carga['carga_id']==i)&(parametros_carga['campo_id']==j)].iloc[0]
+                    elif 'carga_id' in parametros_carga.columns:
+                        row=parametros_carga.loc[parametros_carga['carga_id']==i].iloc[0]
+                    else:
+                        row=parametros_carga.loc[i]
                 else:
-                    row = parametros_carga.loc[carga_id]
-            else:
-                row = {k: v[carga_id] for k, v in parametros_carga.items()}
-            if 'componentes' in row:
-                comps = row['componentes']
-                if isinstance(comps, str):
-                    comps = json.loads(comps)
-            else:
-                comps = [{'cx': row['centro_x'], 'cy': row['centro_y']}]
-            for c in comps:
-                xs.append(float(c['cx']))
-                ys.append(float(c['cy']))
-                amps.append(abs(float(amplitudes_carga[carga_id])))
-        return xs, ys, amps
-
-    fig = go.Figure()
-
-    fig.add_trace(go.Scatter(
-        x=[None], y=[None],
-        mode='markers',
-        marker=dict(
-            colorscale="Viridis",
-            cmin=amin, cmax=amax,
-            showscale=True,
-            colorbar=dict(
-                title="max |ρ̃(x,y)|",
-                x=1.02,
-                len=0.55,
-            ),
-        ),
-        showlegend=False,
-        hoverinfo='skip',
-        name='colorbar_rho_max',
-    ))
-
-    x_train, y_train, a_train = _coords_lista(cargas_train)
-    fig.add_trace(go.Scatter(
-        x=x_train, y=y_train,
-        mode='markers',
-        name=f'Treino ({n_train})',
-        marker=dict(
-            color=a_train,
-            colorscale="Viridis",
-            cmin=amin, cmax=amax,
-            size=11, symbol='circle',
-            line=dict(width=2, color='#2E7D32'),
-            showscale=False,
-        ),
-        hovertemplate=(
-            "<b>Treino</b><br>"
-            "centro_x = %{x:.3f}<br>"
-            "centro_y = %{y:.3f}<br>"
-            "max |ρ̃(x,y)| = %{marker.color:.3e}<br>"
-            "<extra></extra>"
-        )
-    ))
-
-    x_val, y_val, a_val = _coords_lista(cargas_val)
-    fig.add_trace(go.Scatter(
-        x=x_val, y=y_val,
-        mode='markers',
-        name=f'Validação ({n_val})',
-        marker=dict(
-            color=a_val,
-            colorscale="Viridis",
-            cmin=amin, cmax=amax,
-            size=11, symbol='square',
-            line=dict(width=2, color='#0D47A1'),
-            showscale=False,
-        ),
-        hovertemplate=(
-            "<b>Validação</b><br>"
-            "centro_x = %{x:.3f}<br>"
-            "centro_y = %{y:.3f}<br>"
-            "max |ρ̃(x,y)| = %{marker.color:.3e}<br>"
-            "<extra></extra>"
-        )
-    ))
-
-    x_test, y_test, a_test = _coords_lista(cargas_test)
-    fig.add_trace(go.Scatter(
-        x=x_test, y=y_test,
-        mode='markers',
-        name=f'Teste ({n_test})',
-        marker=dict(
-            color=a_test,
-            colorscale="Viridis",
-            cmin=amin, cmax=amax,
-            size=11, symbol='diamond',
-            line=dict(width=2, color='#F57F17'),
-            showscale=False,
-        ),
-        hovertemplate=(
-            "<b>Teste</b><br>"
-            "centro_x = %{x:.3f}<br>"
-            "centro_y = %{y:.3f}<br>"
-            "max |ρ̃(x,y)| = %{marker.color:.3e}<br>"
-            "<extra></extra>"
-        )
-    ))
-
-    fig.update_layout(
-        title=dict(
-            text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>"
-                 f"<span style='font-size:16px; color:#555555;'>"
-                 f"Total: {total} Distribuições de Densidade de Carga | "
-                 f"Treino: {n_train} ({n_train/total*100:.1f}%) | "
-                 f"Validação: {n_val} ({n_val/total*100:.1f}%) | "
-                 f"Teste: {n_test} ({n_test/total*100:.1f}%)</span>",
-            x=0.5, y=0.95, font=dict(size=20)
-        ),
-        xaxis_title="x (Centro da componente)",
-        yaxis_title="y (Centro da componente)",
-        width=1200, height=900,
-        legend=dict(
-            title="Legenda",
-            x=1.02, y=1.00,
-            xanchor="left", yanchor="top",
-            bgcolor='rgba(255, 255, 255, 0.9)',
-            bordercolor='black',
-            borderwidth=1,
-            font=dict(size=12),
-            itemclick="toggle",
-            itemdoubleclick="toggleothers"
-        ),
-        hovermode='closest',
-        plot_bgcolor='white',
-        margin=dict(t=140, r=200),
-        xaxis=dict(
-            showgrid=False, zeroline=False,
-            title_font=dict(size=16), tickfont=dict(size=14),
-            scaleanchor="y", scaleratio=1,
-        ),
-        yaxis=dict(
-            showgrid=False, zeroline=False,
-            title_font=dict(size=16), tickfont=dict(size=14),
-        ),
-    )
-
+                    row={k:v[i] for k,v in parametros_carga.items()}
+                comps=row.get(f'componentes_campo_{j+1}',row.get('componentes'))
+                if comps is None:
+                    comps=[dict(cx=row['centro_x'],cy=row['centro_y'])]
+                if isinstance(comps,str):
+                    comps=json.loads(comps)
+                for comp in comps:
+                    xs.append(comp['cx']); ys.append(comp['cy']); amps.append(abs(np.asarray(amplitudes_carga[i]).ravel()[j]))
+            fig.add_trace(go.Scattergl(x=xs,y=ys,mode='markers',name=f'{nome} ({len(ids)})',legendgroup=nome,showlegend=j==0,marker=dict(color=amps,coloraxis='coloraxis',size=8,symbol=simbolo,line=dict(color=cor,width=1)),hovertemplate='x=%{x:.3f}<br>y=%{y:.3f}<br>Amplitude=%{marker.color:.3e}<extra></extra>'),row=1,col=j+1)
+        fig.update_xaxes(title_text='x (centro)',row=1,col=j+1)
+        fig.update_yaxes(title_text='y (centro)',scaleanchor='x' if j==0 else f'x{j+1}',scaleratio=1,row=1,col=j+1)
+    fig.update_layout(title=dict(text=titulo,x=.5),template='plotly_white',width=1300,height=750,coloraxis=dict(colorscale='Viridis',cmin=0,cmax=limite,colorbar=dict(title='max |valor|')))
     return fig
 
-def cria_grafico_distribuicao_max_phi(
-    cargas_train, cargas_val, cargas_test,
-    parametros_carga,
-    amplitudes_potencial,
-    titulo="Distribuição das Amplitudes Máximas de Potencial Elétrico por Conjunto"
-):
 
-    n_train = len(cargas_train)
-    n_val   = len(cargas_val)
-    n_test  = len(cargas_test)
-    total   = n_train + n_val + n_test
+def cria_grafico_distribuicao_max_phi(cargas_train, cargas_val, cargas_test, parametros_carga, amplitudes_potencial, titulo="Distribuição das Amplitudes Máximas de Potencial Elétrico por Conjunto"):
+    return cria_grafico_distribuicao_max_rho(cargas_train,cargas_val,cargas_test,parametros_carga,amplitudes_potencial,titulo)
 
-    todas_amplitudes = np.abs(list(amplitudes_potencial.values()))
-    amin = 0.0
-    amax = max(float(max(todas_amplitudes)), 1e-12)
 
-    def _coords_lista(cargas):
-        xs, ys, amps = [], [], []
-        for carga_id in cargas:
-            if hasattr(parametros_carga, 'loc'):
-                if 'carga_id' in parametros_carga.columns:
-                    row = parametros_carga.loc[parametros_carga['carga_id'] == carga_id].iloc[0]
-                else:
-                    row = parametros_carga.loc[carga_id]
-            else:
-                row = {k: v[carga_id] for k, v in parametros_carga.items()}
-            if 'componentes' in row:
-                comps = row['componentes']
-                if isinstance(comps, str):
-                    comps = json.loads(comps)
-            else:
-                comps = [{'cx': row['centro_x'], 'cy': row['centro_y']}]
-            for c in comps:
-                xs.append(float(c['cx']))
-                ys.append(float(c['cy']))
-                amps.append(abs(float(amplitudes_potencial[carga_id])))
-        return xs, ys, amps
-
-    fig = go.Figure()
-
-    fig.add_trace(go.Scatter(
-        x=[None], y=[None],
-        mode='markers',
-        marker=dict(
-            colorscale="Viridis",
-            cmin=amin, cmax=amax,
-            showscale=True,
-            colorbar=dict(title="max |φ̃(x,y)|", x=1.02, len=0.55),
-        ),
-        showlegend=False,
-        hoverinfo='skip',
-        name='colorbar_phi_max',
-    ))
-
-    x_train, y_train, a_train = _coords_lista(cargas_train)
-    fig.add_trace(go.Scatter(
-        x=x_train, y=y_train,
-        mode='markers',
-        name=f'Treino ({n_train})',
-        marker=dict(
-            color=a_train,
-            colorscale="Viridis",
-            cmin=amin, cmax=amax,
-            size=11, symbol='circle',
-            line=dict(width=2, color='#2E7D32'),
-            showscale=False,
-        ),
-        hovertemplate=(
-            "<b>Treino</b><br>"
-            "centro_x = %{x:.3f}<br>"
-            "centro_y = %{y:.3f}<br>"
-            "max |φ̃(x,y)| = %{marker.color:.3e}<br>"
-            "<extra></extra>"
-        )
-    ))
-
-    x_val, y_val, a_val = _coords_lista(cargas_val)
-    fig.add_trace(go.Scatter(
-        x=x_val, y=y_val,
-        mode='markers',
-        name=f'Validação ({n_val})',
-        marker=dict(
-            color=a_val,
-            colorscale="Viridis",
-            cmin=amin, cmax=amax,
-            size=11, symbol='square',
-            line=dict(width=2, color='#0D47A1'),
-            showscale=False,
-        ),
-        hovertemplate=(
-            "<b>Validação</b><br>"
-            "centro_x = %{x:.3f}<br>"
-            "centro_y = %{y:.3f}<br>"
-            "max |φ̃(x,y)| = %{marker.color:.3e}<br>"
-            "<extra></extra>"
-        )
-    ))
-
-    x_test, y_test, a_test = _coords_lista(cargas_test)
-    fig.add_trace(go.Scatter(
-        x=x_test, y=y_test,
-        mode='markers',
-        name=f'Teste ({n_test})',
-        marker=dict(
-            color=a_test,
-            colorscale="Viridis",
-            cmin=amin, cmax=amax,
-            size=11, symbol='diamond',
-            line=dict(width=2, color='#F57F17'),
-            showscale=False,
-        ),
-        hovertemplate=(
-            "<b>Teste</b><br>"
-            "centro_x = %{x:.3f}<br>"
-            "centro_y = %{y:.3f}<br>"
-            "max |φ̃(x,y)| = %{marker.color:.3e}<br>"
-            "<extra></extra>"
-        )
-    ))
-
-    fig.update_layout(
-        title=dict(
-            text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>"
-                 f"<span style='font-size:16px; color:#555555;'>"
-                 f"Total: {total} Distribuições de Potencial Elétrico | "
-                 f"Treino: {n_train} ({n_train/total*100:.1f}%) | "
-                 f"Validação: {n_val} ({n_val/total*100:.1f}%) | "
-                 f"Teste: {n_test} ({n_test/total*100:.1f}%)</span>",
-            x=0.5, y=0.95, font=dict(size=20)
-        ),
-        xaxis_title="x (Centro da componente)",
-        yaxis_title="y (Centro da componente)",
-        width=1200, height=900,
-        legend=dict(
-            title="Legenda",
-            x=1.02, y=1.00,
-            xanchor="left", yanchor="top",
-            bgcolor='rgba(255, 255, 255, 0.9)',
-            bordercolor='black',
-            borderwidth=1,
-            font=dict(size=12),
-            itemclick="toggle",
-            itemdoubleclick="toggleothers"
-        ),
-        hovermode='closest',
-        plot_bgcolor='white',
-        margin=dict(t=140, r=200),
-        xaxis=dict(
-            showgrid=False, zeroline=False,
-            title_font=dict(size=16), tickfont=dict(size=14),
-            scaleanchor="y", scaleratio=1,
-        ),
-        yaxis=dict(
-            showgrid=False, zeroline=False,
-            title_font=dict(size=16), tickfont=dict(size=14),
-        ),
-    )
-
-    return fig
-
-def cria_grafico_distribuicao_cargas(
-    cargas_train, cargas_val, cargas_test,
-    densidades_por_carga,
-    parametros_carga,
-    grid_x,
-    grid_y,
-    titulo="Distribuição de ρ̃ (x,y) por Conjunto de Dados"
-):
-
-    cargas_ids = list(densidades_por_carga.keys())
-    n_cargas   = len(cargas_ids)
-
-    n_train = len(cargas_train)
-    n_val   = len(cargas_val)
-    n_test  = len(cargas_test)
-    total   = n_train + n_val + n_test
-
-    amps_global = [float(np.max(np.abs(densidades_por_carga[c]))) for c in cargas_ids]
-    amax = max(float(max(amps_global)), 1e-12)
-    amin = -amax
-
-    Xg, Yg = np.meshgrid(grid_x, grid_y, indexing="ij")
-    xs = Xg.ravel(order="C")
-    ys = Yg.ravel(order="C")
-
-    set_train = set(cargas_train.tolist() if hasattr(cargas_train, 'tolist') else list(cargas_train))
-    set_val   = set(cargas_val.tolist()   if hasattr(cargas_val,   'tolist') else list(cargas_val))
-    set_test  = set(cargas_test.tolist()  if hasattr(cargas_test,  'tolist') else list(cargas_test))
-
-    def _conjunto_de(carga_id):
-        if carga_id in set_train:
-            return "Treino"
-        elif carga_id in set_val:
-            return "Validação"
-        elif carga_id in set_test:
-            return "Teste"
-        return "Desconhecido"
-
-    fig = go.Figure()
-
-    for i_carga, carga_id in enumerate(cargas_ids):
-        rho2d = np.asarray(densidades_por_carga[carga_id])
-        if rho2d.shape != Xg.shape:
-            raise ValueError("Forneça uma malha bidimensional por campo.")
-        zs = rho2d.ravel(order="C")
-        visivel = (i_carga == 0)
-        conjunto = _conjunto_de(carga_id)
-
-        fig.add_trace(go.Scattergl(
-            x=xs,
-            y=ys,
-            mode='markers',
-            marker=dict(
-                size=4,
-                color=zs,
-                colorscale="RdBu_r",
-                cmin=amin, cmax=amax,
-                showscale=False,
-                line=dict(width=0),
-            ),
-            visible=visivel,
-            name=f"Densidade de Carga {carga_id} (Dados de {conjunto})",
-            showlegend=False,
-            hovertemplate=(
-                f"<b>Densidade de Carga {carga_id} (Dados de {conjunto})</b><br>"
-                "x = %{x:.3f}<br>"
-                "y = %{y:.3f}<br>"
-                "ρ̃ = %{marker.color:.3e}<br>"
-                "<extra></extra>"
-            ),
-        ))
-
-    fig.add_trace(go.Scattergl(
-        x=[None], y=[None],
-        mode='markers',
-        marker=dict(
-            colorscale="RdBu_r",
-            cmin=amin, cmax=amax,
-            showscale=True,
-            colorbar=dict(
-                title="ρ̃ (x,y)",
-                x=1.02,
-                len=0.55,
-            ),
-        ),
-        showlegend=False,
-        hoverinfo='skip',
-        name='colorbar_rho',
-    ))
-
-    n_tracos_dados = n_cargas
-    botoes = []
-    for i_carga, carga_id in enumerate(cargas_ids):
-        visibilidade = [False] * n_tracos_dados + [True]
-        visibilidade[i_carga] = True
-
-        conjunto = _conjunto_de(carga_id)
-
-        botoes.append(dict(
-            label=f"ρ̃ (x,y) {carga_id} (Dados de {conjunto})",
-            method="update",
-            args=[
-                {"visible": visibilidade},
-                {"title.text":
-                    f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>"
-                    f"<span style='font-size:16px; color:#555555;'>"
-                    f"Densidade de Carga {carga_id}: Dados de <b>{conjunto}</b> | "
-                    f"Treino: {n_train} | Validação: {n_val} | Teste: {n_test}</span>"}
-            ],
-        ))
-
-    fig.update_layout(
-        title=dict(
-            text=f"<span style='font-size:20px; font-weight:bold;'>{titulo}</span><br><br>"
-                 f"<span style='font-size:16px; color:#555555;'>"
-                 f"Treino: {n_train} | Validação: {n_val} | Teste: {n_test}</span>",
-            x=0.5, y=0.95, font=dict(size=20)
-        ),
-        updatemenus=[dict(
-            type="dropdown",
-            buttons=botoes,
-            direction="down",
-            x=1.02, y=0.95,
-            xanchor="left", yanchor="top",
-            showactive=True,
-            bgcolor="white", bordercolor="black",
-            font=dict(size=13),
-        )],
-        xaxis_title="x",
-        yaxis_title="y",
-        width=1200, height=900,
-        hovermode='closest',
-        plot_bgcolor='white',
-        margin=dict(t=140, r=180),
-        xaxis=dict(
-            showgrid=False, zeroline=False,
-            title_font=dict(size=16), tickfont=dict(size=14),
-            scaleanchor="y", scaleratio=1,
-        ),
-        yaxis=dict(
-            showgrid=False, zeroline=False,
-            title_font=dict(size=16), tickfont=dict(size=14),
-        ),
-    )
-
+def cria_grafico_distribuicao_cargas(cargas_train,cargas_val,cargas_test,densidades_por_carga,parametros_carga,grid_x,grid_y,titulo="Distribuição de ρ̃ (x,y) por Conjunto de Dados"):
+    ids=list(densidades_por_carga)
+    a=np.asarray(list(densidades_por_carga.values()))
+    if a.ndim==3:
+        a=a[:,None]
+    n,c=a.shape[:2]
+    if not n or c not in (1,2) or a.shape[2:]!=(len(grid_x),len(grid_y)):
+        raise ValueError('Malha incompatível.')
+    lim=max(float(np.abs(a).max()),1e-12)
+    ix,iy=np.argsort(grid_x),np.argsort(grid_y)
+    x,y=np.asarray(grid_x)[ix],np.asarray(grid_y)[iy]
+    fig=make_subplots(rows=1,cols=c,subplot_titles=[f'Equação {j+1}' for j in range(c)])
+    grupos={i:s for conjunto,s in zip((cargas_train,cargas_val,cargas_test),('Treino','Validação','Teste')) for i in conjunto}
+    for i in range(n):
+        for j in range(c):
+            fig.add_trace(go.Contour(x=x,y=y,z=a[i,j][np.ix_(ix,iy)].T,coloraxis='coloraxis',visible=i==0,ncontours=20),row=1,col=j+1)
+    botoes=[dict(label=f'Sistema {v} — {grupos.get(v,"Desconhecido")}',method='update',args=[{'visible':[q//c==i for q in range(n*c)]},{'title.text':f'{titulo}<br>Sistema {v} — {grupos.get(v,"Desconhecido")}'}]) for i,v in enumerate(ids)]
+    fig.update_layout(title=dict(text=f'{titulo}<br>Sistema {ids[0]} — {grupos.get(ids[0],"Desconhecido")}',x=.5),template='plotly_white',width=1300,height=750,coloraxis=dict(colorscale='RdBu_r',cmin=-lim,cmax=lim,colorbar=dict(title='ρ̃')),updatemenus=[dict(buttons=botoes,x=0,y=1.12)])
+    for j in range(c):
+        fig.update_xaxes(title_text='x',row=1,col=j+1)
+        fig.update_yaxes(title_text='y',scaleanchor='x' if j==0 else f'x{j+1}',scaleratio=1,row=1,col=j+1)
     return fig
 
 def cria_grafico_historico_treinamento(
@@ -1172,485 +267,90 @@ def cria_grafico_historico_treinamento(
 
     return fig
 
-def cria_grafico_previsoes_espaco_fases(
-    phi_pred,
-    phi_true,
-    rho_inputs,
-    parametros_cargas,
-    x_grid,
-    y_grid,
-    titulo="Potencial Elétrico Real vs Previsto"
-):
 
-    phi_pred = np.asarray(phi_pred)
-    phi_true = np.asarray(phi_true)
-
-    x_grid = np.asarray(x_grid)
-    y_grid = np.asarray(y_grid)
-
-    if phi_pred.shape != phi_true.shape or not phi_true.size:
-        raise ValueError("Previsões e alvos incompatíveis.")
-    if not np.isfinite(phi_pred).all() or not np.isfinite(phi_true).all():
-        raise ValueError("Potenciais contêm NaN ou infinito.")
-    if phi_true.ndim == 4:
-        if phi_true.shape[1:] != (2, len(x_grid), len(y_grid)):
-            raise ValueError("Dimensão inválida dos campos acoplados.")
-        indices = np.repeat(np.arange(min(len(phi_true), 10)), 2)
-        parametros_cargas = parametros_cargas.iloc[indices].reset_index(drop=True).copy()
-        campos = np.tile([1, 2], len(indices) // 2)
-        for i, campo in enumerate(campos):
-            for destino, origem in [('configuracao_fisica', f'configuracao_campo_{campo}'), ('n_componentes', f'n_componentes_campo_{campo}')]:
-                if origem in parametros_cargas.columns:
-                    parametros_cargas.loc[i, destino] = parametros_cargas.loc[i, origem]
-        ids = parametros_cargas.get('carga_id', indices)
-        parametros_cargas['carga_id'] = [f'{v} | Campo {c}' for v, c in zip(ids, campos)]
-        phi_true = phi_true[:10].reshape(-1, len(x_grid), len(y_grid))
-        phi_pred = phi_pred[:10].reshape(phi_true.shape)
-        n = len(phi_true)
-    else:
-        n = min(len(phi_true), 10)
-    if phi_true.ndim != 3 or phi_true.shape[1:] != (len(x_grid), len(y_grid)):
-        raise ValueError("Dimensão inválida da malha.")
-
-    ix = np.argsort(x_grid)
-    iy = np.argsort(y_grid)
-
-    x = x_grid[ix]
-    y = y_grid[iy]
-
-    eps = 1e-12
-
-    fig = make_subplots(
-        rows=1,
-        cols=3,
-        subplot_titles=(
-            "Potencial Elétrico Real",
-            "Potencial Elétrico Previsto",
-            "Erro Relativo (%)"
-        ),
-        horizontal_spacing=0.12
-    )
-
-    titulos = []
-
+def cria_grafico_previsoes_espaco_fases(phi_pred,phi_true,rho_inputs,parametros_cargas,x_grid,y_grid,titulo="Potencial Elétrico Real vs Previsto"):
+    real,prev=np.asarray(phi_true,dtype=float),np.asarray(phi_pred,dtype=float)
+    if real.ndim==3:
+        real,prev=real[:,None],prev[:,None]
+    if real.shape!=prev.shape or real.ndim!=4 or real.shape[2:]!=(len(x_grid),len(y_grid)) or not real.size:
+        raise ValueError('Previsões incompatíveis.')
+    if not np.isfinite(real).all() or not np.isfinite(prev).all():
+        raise ValueError('Potenciais não finitos.')
+    n,c=min(len(real),10),real.shape[1]
+    ix,iy=np.argsort(x_grid),np.argsort(y_grid)
+    x,y=np.asarray(x_grid)[ix],np.asarray(y_grid)[iy]
+    fig=make_subplots(rows=c,cols=3,subplot_titles=[f'Equação {j+1} — {s}' for j in range(c) for s in ('Real','Previsto','Erro relativo (%)')],horizontal_spacing=.10)
+    titulos=[]
     for i in range(n):
-
-        real = phi_true[i]
-        previsto = phi_pred[i]
-
-        erro = previsto - real
-
-        erro_relativo = np.divide(
-            np.abs(erro),
-            np.abs(real),
-            out=np.full_like(real, np.nan, dtype=float),
-            where=np.abs(real) > eps
-        ) * 100
-
-        norma_real = np.linalg.norm(real)
-
-        erro_relativo_l2 = (
-            100 * np.linalg.norm(erro) / norma_real
-            if norma_real > eps
-            else np.nan
-        )
-
-        rmse = np.sqrt(
-            mean_squared_error(
-                real.ravel(),
-                previsto.ravel()
-            )
-        )
-
-        r2 = (
-            r2_score(real.ravel(), previsto.ravel())
-            if np.ptp(real) > eps
-            else np.nan
-        )
-
-        real_ord = real[np.ix_(ix, iy)].T
-        previsto_ord = previsto[np.ix_(ix, iy)].T
-
-        erro_ord = erro_relativo[np.ix_(ix, iy)].T
-
-        limite_phi = max(
-            np.max(np.abs(real)),
-            np.max(np.abs(previsto)),
-            eps
-        )
-
-        erros_validos = erro_relativo[
-            np.isfinite(erro_relativo)
-        ]
-
-        limite_erro = (
-            max(np.max(erros_validos), eps)
-            if erros_validos.size > 0
-            else 1.0
-        )
-
-        parametros = parametros_cargas.iloc[i]
-
-        carga_id = parametros.get('carga_id', i)
-
-        configuracao = parametros.get(
-            'configuracao_fisica', ''
-        )
-
-        n_componentes = parametros.get(
-            'n_componentes', ''
-        )
-
-        titulos.append(
-            f"{titulo}<br>"
-            f"Carga {carga_id} | "
-            f"{configuracao} | "
-            f"K = {n_componentes} | "
-            f"RMSE = {rmse:.4f} | "
-            f"R² = {r2:.6f} | "
-            f"Erro Relativo L2 = {erro_relativo_l2:.4f}%"
-        )
-
-        fig.add_trace(
-            go.Contour(
-                x=x,
-                y=y,
-                z=real_ord,
-                colorscale="RdBu_r",
-                zmin=-limite_phi,
-                zmax=limite_phi,
-                autocontour=False,
-                contours=dict(
-                    start=-limite_phi,
-                    end=limite_phi,
-                    size=2 * limite_phi / 20
-                ),
-                line=dict(width=0.5, smoothing=0),
-                showscale=False,
-                visible=(i == 0)
-            ),
-            row=1,
-            col=1
-        )
-
-        fig.add_trace(
-            go.Contour(
-                x=x,
-                y=y,
-                z=previsto_ord,
-                colorscale="RdBu_r",
-                zmin=-limite_phi,
-                zmax=limite_phi,
-                autocontour=False,
-                contours=dict(
-                    start=-limite_phi,
-                    end=limite_phi,
-                    size=2 * limite_phi / 20
-                ),
-                line=dict(width=0.5, smoothing=0),
-                colorbar=dict(
-                    title="Potencial",
-                    x=0.65
-                ),
-                showscale=True,
-                visible=(i == 0)
-            ),
-            row=1,
-            col=2
-        )
-
-        fig.add_trace(
-            go.Contour(
-                x=x,
-                y=y,
-                z=erro_ord,
-                colorscale="Viridis",
-                zmin=0,
-                zmax=limite_erro,
-                autocontour=False,
-                contours=dict(
-                    start=0,
-                    end=limite_erro,
-                    size=limite_erro / 20
-                ),
-                line=dict(width=0.5, smoothing=0),
-                connectgaps=False,
-                colorbar=dict(
-                    title="Erro Relativo (%)",
-                    x=1.02
-                ),
-                showscale=True,
-                visible=(i == 0)
-            ),
-            row=1,
-            col=3
-        )
-
-    botoes = []
-
-    for i in range(n):
-
-        visibilidade = [False] * (3 * n)
-
-        visibilidade[3 * i:3 * i + 3] = [
-            True, True, True
-        ]
-
-        botoes.append(
-            dict(
-                label=f"Sistema {parametros_cargas.iloc[i].get('carga_id', i)}",
-                method="update",
-                args=[
-                    {"visible": visibilidade},
-                    {"title": titulos[i]}
-                ]
-            )
-        )
-
-    fig.update_layout(
-        title=dict(
-            text=titulos[0],
-            x=0.5
-        ),
-        width=1800,
-        height=750,
-        template="plotly_white",
-        updatemenus=[
-            dict(
-                buttons=botoes,
-                direction="down",
-                x=1.02,
-                y=1.00,
-                xanchor="left",
-                yanchor="top",
-                showactive=True
-            )
-        ]
-    )
-
-    for col in range(1, 4):
-
-        fig.update_xaxes(
-            title_text="x",
-            row=1,
-            col=col
-        )
-
-        fig.update_yaxes(
-            title_text="y",
-            scaleanchor="x" if col == 1 else f"x{col}",
-            scaleratio=1,
-            row=1,
-            col=col
-        )
-
+        erro=prev[i]-real[i]
+        rel=np.divide(np.abs(erro),np.abs(real[i]),out=np.full_like(erro,np.nan),where=np.abs(real[i])>1e-12)*100
+        lim=max(float(np.abs(real[i]).max()),float(np.abs(prev[i]).max()),1e-12)
+        validos=rel[np.isfinite(rel)]
+        le=max(float(validos.max()),1e-12) if validos.size else 1.
+        p=parametros_cargas.iloc[i]
+        textos=[]
+        for j in range(c):
+            r=real[i,j]; e=erro[j]
+            rmse=np.sqrt(np.mean(e**2)); norma=np.linalg.norm(r)
+            l2=100*np.linalg.norm(e)/norma if norma>1e-12 else np.nan
+            r2=r2_score(r.ravel(),prev[i,j].ravel()) if np.ptp(r)>1e-12 else np.nan
+            textos.append(f'Campo {j+1}: RMSE={rmse:.4g} | R²={r2:.5f} | L2={l2:.3g}%')
+            for k,z in enumerate((r,prev[i,j],rel[j])):
+                fig.add_trace(go.Contour(x=x,y=y,z=z[np.ix_(ix,iy)].T,colorscale='Viridis' if k==2 else 'RdBu_r',zmin=0 if k==2 else -lim,zmax=le if k==2 else lim,zauto=False,ncontours=20,connectgaps=False,visible=i==0,showscale=j==0 and k!=0,colorbar=dict(title='Erro (%)' if k==2 else 'φ̃',x=1.02 if k==2 else .65,len=.8)),row=j+1,col=k+1)
+        titulos.append(f'{titulo} | Sistema {p.get("carga_id",i)}<br>'+ ' | '.join(textos))
+    botoes=[dict(label=f'Sistema {parametros_cargas.iloc[i].get("carga_id",i)}',method='update',args=[{'visible':[q//(3*c)==i for q in range(n*3*c)]},{'title.text':titulos[i]}]) for i in range(n)]
+    fig.update_layout(title=dict(text=titulos[0],x=.5),template='plotly_white',width=1800,height=500*c+150,margin=dict(t=150,r=100),updatemenus=[dict(buttons=botoes,x=0,y=1.10)])
+    for j in range(c):
+        for k in range(3):
+            q=3*j+k+1
+            fig.update_xaxes(title_text='x',row=j+1,col=k+1)
+            fig.update_yaxes(title_text='y',scaleanchor='x' if q==1 else f'x{q}',scaleratio=1,row=j+1,col=k+1)
     return fig
 
-def cria_grafico_real_previsto_mlp(
-    predictions,
-    y_true,
-    titulo="Previsões do Modelo MLP",
-    pesos_espaciais=None
-):
 
-    predictions = np.asarray(predictions, dtype=float)
-    y_true = np.asarray(y_true, dtype=float)
-
-    if predictions.shape != y_true.shape or not y_true.size:
-        raise ValueError("Previsões e alvos incompatíveis.")
-
-    if not np.isfinite(predictions).all() or not np.isfinite(y_true).all():
-        raise ValueError("Previsões ou alvos contêm NaN ou infinito.")
-
-    y_pred_flat = predictions.ravel()
-    y_true_flat = y_true.ravel()
-
-    eps = 1e-12
-
-    erro = y_pred_flat - y_true_flat
-
-    erro_relativo = np.divide(
-        np.abs(erro),
-        np.abs(y_true_flat),
-        out=np.full_like(y_true_flat, np.nan),
-        where=np.abs(y_true_flat) > eps
-    ) * 100
-
-    norma_real = np.linalg.norm(y_true_flat)
-
-    erro_relativo_l2 = (
-        100 * np.linalg.norm(erro) / norma_real
-        if norma_real > eps else np.nan
-    )
-
-    rmse = np.sqrt(mean_squared_error(y_true_flat, y_pred_flat))
-    r2 = r2_score(y_true_flat, y_pred_flat) if np.ptp(y_true_flat) > eps else np.nan
-
-    texto_wrmse = ""
-
+def cria_grafico_real_previsto_mlp(predictions,y_true,titulo="Previsões do Modelo MLP",pesos_espaciais=None):
+    p,r=np.asarray(predictions,dtype=float),np.asarray(y_true,dtype=float)
+    if p.shape!=r.shape or not r.size or not np.isfinite(p).all() or not np.isfinite(r).all():
+        raise ValueError('Previsões incompatíveis.')
+    if r.ndim==4:
+        p,r=p.reshape(len(p),p.shape[1],-1),r.reshape(len(r),r.shape[1],-1)
+    elif r.ndim==2:
+        pontos=r.shape[1]
+        lado=int(np.sqrt(pontos//2))
+        c=2 if 2*lado**2==pontos else 1
+        p,r=p.reshape(len(p),c,-1),r.reshape(len(r),c,-1)
+    elif r.ndim==1:
+        p,r=p.reshape(1,1,-1),r.reshape(1,1,-1)
+    n,c,m=r.shape
+    w=None
     if pesos_espaciais is not None:
-
-        w = np.asarray(pesos_espaciais, dtype=float).ravel()
-
-        if (
-            w.size == 0
-            or y_true.size % w.size != 0
-            or not np.isfinite(w).all()
-            or np.any(w < 0)
-            or w.sum() <= 0
-        ):
-            raise ValueError("Pesos incompatíveis com os vetores da malha.")
-
-        wrmse = np.sqrt(
-            np.mean(
-                np.sum(
-                    (predictions - y_true).reshape(-1, w.size)**2 * (w / w.sum()),
-                    axis=1
-                )
-            )
-        )
-
-        texto_wrmse = f" | WRMSE: {wrmse:.4e}"
-
-    idx = np.linspace(
-        0,
-        y_true_flat.size - 1,
-        min(100000, y_true_flat.size),
-        dtype=int
-    )
-
-    idx_erro = idx[np.isfinite(erro_relativo[idx])]
-
-    fig = make_subplots(
-        rows=1,
-        cols=2,
-        subplot_titles=(
-            "Real vs. Previsto",
-            "Erro Relativo vs. Valor Real"
-        ),
-        horizontal_spacing=0.12
-    )
-
-    fig.add_trace(
-        go.Scattergl(
-            x=y_true_flat[idx],
-            y=y_pred_flat[idx],
-            mode='markers',
-            name='Real vs. Previsto',
-            marker=dict(
-                color='#BF360C',
-                size=3,
-                opacity=0.5,
-                symbol='circle'
-            ),
-            hovertemplate=(
-                "Real: %{x:.3e}<br>"
-                "Previsto: %{y:.3e}<extra></extra>"
-            )
-        ),
-        row=1,
-        col=1
-    )
-
-    min_val = min(y_true_flat.min(), y_pred_flat.min())
-    max_val = max(y_true_flat.max(), y_pred_flat.max())
-
-    fig.add_trace(
-        go.Scatter(
-            x=[min_val, max_val],
-            y=[min_val, max_val],
-            mode='lines',
-            name='Referência (y=x)',
-            line=dict(color='#1B5E20', width=2, dash='dot'),
-            hovertemplate='Referência: %{x:.3e}<extra></extra>'
-        ),
-        row=1,
-        col=1
-    )
-
-    fig.add_trace(
-        go.Scattergl(
-            x=y_true_flat[idx_erro],
-            y=erro_relativo[idx_erro],
-            mode='markers',
-            name='Erro Relativo vs. φ̃ real',
-            marker=dict(
-                color='#1565C0',
-                size=3,
-                opacity=0.5,
-                symbol='diamond'
-            ),
-            hovertemplate=(
-                "φ̃ real: %{x:.3e}<br>"
-                "Erro Relativo: %{y:.4f}%<extra></extra>"
-            )
-        ),
-        row=1,
-        col=2
-    )
-
-    fig.update_layout(
-        title=dict(
-            text=(
-                f"<b>{titulo}</b><br><br>"
-                f"<sup>RMSE: {rmse:.4e}{texto_wrmse} | "
-                f"R²: {r2:.4f} | "
-                f"Erro Relativo L2: {erro_relativo_l2:.4f}%</sup>"
-            ),
-            x=0.5,
-            y=0.95,
-            font=dict(size=20)
-        ),
-        width=1500,
-        height=700,
-        legend=dict(
-            title="Legenda",
-            x=1.02,
-            y=0.95,
-            xanchor="left",
-            yanchor="top",
-            bgcolor='rgba(255, 255, 255, 0.9)',
-            bordercolor='black',
-            borderwidth=1,
-            font=dict(size=14)
-        ),
-        hovermode='closest',
-        plot_bgcolor='white',
-        paper_bgcolor='white',
-        margin=dict(t=140, r=160, b=60, l=60)
-    )
-
-    fig.update_xaxes(
-        title_text="φ̃ (x,y) Real",
-        row=1, col=1,
-        showgrid=False,
-        zeroline=True,
-        zerolinecolor='darkgray'
-    )
-
-    fig.update_yaxes(
-        title_text="φ̃ (x,y) Previsto",
-        row=1, col=1,
-        showgrid=False,
-        zeroline=True,
-        zerolinecolor='darkgray',
-        scaleanchor="x",
-        scaleratio=1
-    )
-
-    fig.update_xaxes(
-        title_text="φ̃ (x,y) Real",
-        row=1, col=2,
-        showgrid=True,
-        gridcolor='lightgray'
-    )
-
-    fig.update_yaxes(
-        title_text="Erro Relativo (%)",
-        row=1, col=2,
-        showgrid=True,
-        gridcolor='lightgray',
-        type='linear'
-    )
-
+        w=np.asarray(pesos_espaciais,dtype=float).ravel()
+        if w.size==m:
+            w=np.tile(w,c)
+        if w.size!=c*m or not np.isfinite(w).all() or np.any(w<0) or w.sum()<=0:
+            raise ValueError('Pesos incompatíveis.')
+        w=w.reshape(c,m)
+    fig=make_subplots(rows=c,cols=2,subplot_titles=[f'Equação {j+1} — {s}' for j in range(c) for s in ('Real vs previsto','Erro relativo (%)')])
+    minimo,maximo=min(r.min(),p.min()),max(r.max(),p.max())
+    textos=[]
+    for j in range(c):
+        a,b=r[:,j].ravel(),p[:,j].ravel()
+        e=b-a
+        rel=np.divide(np.abs(e),np.abs(a),out=np.full_like(e,np.nan),where=np.abs(a)>1e-12)*100
+        idx=np.linspace(0,len(a)-1,min(100000,len(a)),dtype=int)
+        ok=idx[np.isfinite(rel[idx])]
+        rmse=np.sqrt(np.mean(e**2)); norma=np.linalg.norm(a)
+        l2=100*np.linalg.norm(e)/norma if norma>1e-12 else np.nan
+        r2=r2_score(a,b) if np.ptp(a)>1e-12 else np.nan
+        texto=f'Campo {j+1}: RMSE={rmse:.4g} | R²={r2:.5f} | L2={l2:.3g}%'
+        if w is not None and w[j].sum()>0:
+            texto+=f' | WRMSE={np.sqrt(np.mean(np.sum(e.reshape(n,m)**2*w[j]/w[j].sum(),axis=1))):.4g}'
+        textos.append(texto)
+        fig.add_trace(go.Scattergl(x=a[idx],y=b[idx],mode='markers',marker=dict(size=3,opacity=.5),showlegend=False),row=j+1,col=1)
+        fig.add_trace(go.Scatter(x=[minimo,maximo],y=[minimo,maximo],mode='lines',line=dict(dash='dot'),name='y=x',showlegend=j==0),row=j+1,col=1)
+        fig.add_trace(go.Scattergl(x=a[ok],y=rel[ok],mode='markers',marker=dict(size=3,opacity=.5),showlegend=False),row=j+1,col=2)
+        fig.update_xaxes(title_text='φ̃ real',row=j+1)
+        fig.update_yaxes(title_text='φ̃ previsto',scaleanchor='x' if j==0 else f'x{2*j+1}',scaleratio=1,row=j+1,col=1)
+        fig.update_yaxes(title_text='Erro relativo (%)',row=j+1,col=2)
+    fig.update_layout(title=dict(text=titulo+'<br>'+'<br>'.join(textos),x=.5),template='plotly_white',width=1500,height=500*c+180,margin=dict(t=160))
     return fig

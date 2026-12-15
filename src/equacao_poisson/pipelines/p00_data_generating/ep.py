@@ -47,13 +47,17 @@ class PoissonEletrostatico:
             'erro_contorno_absoluto', 1e-6
         )
 
-        lam = float(
-            params.get('nao_linearidade', {}).get('lambda', 0.0)
-        )
+        cfg = params['nao_linearidade']
+        lam = float(cfg['lambda'])
+        metodo_iterativo = cfg['metodo_iterativo']
+        relaxacao = float(cfg['relaxacao'])
 
-        alpha = float(
-            params.get('acoplamento', {}).get('alpha', 0.0)
-        )
+        if metodo_iterativo not in ('picard', 'newton_raphson'):
+            raise ValueError("Método iterativo inválido.")
+
+        metodo_executado = metodo_iterativo if lam > 0 else 'linear'
+
+        alpha = float(params['acoplamento']['alpha'])
 
         eps = 1e-12
 
@@ -69,7 +73,7 @@ class PoissonEletrostatico:
             tqdm(
                 zip(densidade_carga, condicao_contorno),
                 total=n_cargas,
-                desc="Simulações Fourier acopladas",
+                desc=f"Simulações Fourier acopladas | {metodo_executado}",
                 unit="sim",
                 ncols=100
             )
@@ -303,6 +307,9 @@ class PoissonEletrostatico:
 
                 'lambda_nao_linear': lam,
                 'alpha_acoplamento': alpha,
+                'metodo_iterativo': metodo_iterativo,
+                'metodo_executado': metodo_executado,
+                'relaxacao': relaxacao,
 
                 'termo_cubico_maximo': termo_cubico_max.tolist(),
 
@@ -360,6 +367,9 @@ class PoissonEletrostatico:
         ])
 
         print(f"\nMétodo espectral: {metodo}")
+        print(f"Método executado: {metodo_executado}")
+        if metodo_executado == 'picard':
+            print(f"Relaxação: {relaxacao:.4f}")
         print(f"Grau espectral: {N}")
         print(f"Dispositivo: {self.device}")
         print(f"Número de campos: {n_campos}")
@@ -396,6 +406,9 @@ class PoissonEletrostatico:
 
             'lambda_nao_linear': lam,
             'alpha_acoplamento': alpha,
+            'metodo_iterativo': metodo_iterativo,
+            'metodo_executado': metodo_executado,
+            'relaxacao': relaxacao,
 
             'media_iteracoes': float(media_iteracoes),
 

@@ -421,6 +421,9 @@ def executa_simulacao_espectral_node(distribuicoes_carga, parameters):
     metadados = {
         'dispositivo': device,
         'metodo': solucao['metodo'],
+        'metodo_iterativo': solucao['metodo_iterativo'],
+        'metodo_executado': solucao['metodo_executado'],
+        'relaxacao': solucao['relaxacao'],
         'dx': solucao['dx'],
         'dy': solucao['dy'],
         'N': params_solver['N'],
@@ -496,7 +499,14 @@ def gera_base_consolidada_node(
         if valores.shape == (n, c):
             df[individuais.get(coluna, coluna)] = np.repeat(valores.ravel(), pontos)
         elif valores.shape == (n,):
-            df[coluna] = np.repeat(valores, c*pontos)
+            if coluna in ('metodo_iterativo', 'metodo_executado'):
+                categorias = pd.Categorical(valores)
+                df[coluna] = pd.Categorical.from_codes(
+                    np.repeat(categorias.codes, c*pontos),
+                    categories=categorias.categories
+                )
+            else:
+                df[coluna] = np.repeat(valores, c*pontos)
         else:
             raise ValueError(f'Diagnóstico inválido: {coluna}.')
 
@@ -540,15 +550,11 @@ def cria_visualizacoes_node(
             picks.append(int(i))
     picks = picks[:10]
 
-    for campo in range(c):
-        fig = cria_grafico_2d({
-            'potencial': solucao['potencial'][picks, campo],
-            'cargas': solucao['cargas'][picks, campo],
-            'x': solucao['x'],
-            'y': solucao['y'],
-            'N': solucao['N'],
-            'n_cargas': len(picks),
-            'carga_ids': picks,
-            'configuracoes_fisicas': categorias[picks, campo].tolist(),
-        })
-        fig.write_html(f'{out}/potencial_eletrostatico_2d_campo_{campo+1}.html')
+    fig = cria_grafico_2d({
+        'potencial': solucao['potencial'][picks],
+        'cargas': solucao['cargas'][picks],
+        'x': solucao['x'], 'y': solucao['y'], 'N': solucao['N'],
+        'n_cargas': len(picks), 'carga_ids': picks,
+        'configuracoes_fisicas': categorias[picks].tolist(),
+    })
+    fig.write_html(f'{out}/potencial_eletrostatico_2d.html')
