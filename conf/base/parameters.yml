@@ -55,7 +55,7 @@ solver:
     ymax: 80.0
 
   nao_linearidade:
-    lambda: 1.0e-6
+    lambda: 1.0e-1
     max_iteracoes: 50
     tolerancia: 1.0e-8
 
