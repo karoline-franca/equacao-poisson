@@ -1,7 +1,3 @@
-"""
-Nodes do pipeline Kedro para a equação de Poisson 2D adimensional.
-"""
-
 import os
 import numpy as np
 import pandas as pd
@@ -395,6 +391,9 @@ def executa_simulacao_espectral_node(distribuicoes_carga, parameters):
     device = 'cpu'
     params_solver = dict(parameters['solver'])
     params_solver['N'] = int(params_solver['N'])
+
+    params_solver['nao_linearidade'] = parameters['nao_linearidade']
+
     params_solver['tolerancias'] = parameters.get(
         'validacao_fisica', {}
     ).get('tolerancias', {})
@@ -420,6 +419,8 @@ def executa_simulacao_espectral_node(distribuicoes_carga, parameters):
         'dominio': dom,
         'nao_linearidade': params_solver.get('nao_linearidade', {}),
         'lambda_nao_linear': solucao['lambda_nao_linear'],
+        'metodo_iterativo': solucao['metodo_iterativo'],
+        'relaxacao': solucao['relaxacao'],
         'media_iteracoes': solucao['media_iteracoes'],
         'n_validas': solucao['n_validas'],
         'n_invalidas': solucao['n_invalidas'],
@@ -571,6 +572,8 @@ def gera_base_consolidada_node(
             'energia_nao_linear',
             'funcional_energia',
             'lambda_nao_linear',
+            'metodo_iterativo',
+            'relaxacao',
             'termo_cubico_maximo',
             'iteracoes',
             'convergiu',
@@ -582,9 +585,14 @@ def gera_base_consolidada_node(
 
             if coluna in diagnosticos.columns:
 
-                df[coluna] = np.repeat(
+                valores = np.repeat(
                     diagnosticos[coluna].values,
                     pontos
+                )
+
+                df[coluna] = (
+                    pd.Categorical(valores)
+                    if coluna == 'metodo_iterativo' else valores
                 )
 
     print("\nBase consolidada:")

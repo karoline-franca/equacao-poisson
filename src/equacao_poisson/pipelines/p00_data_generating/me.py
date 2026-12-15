@@ -1,8 +1,3 @@
-"""
-Solver pseudo-espectral Galerkin-Colocação (Fourier) para
-∇²φ̃ - λφ̃³ = -ρ̃ em Ω, φ̃ = g̃ em ∂Ω, adimensional.
-"""
-
 import numpy as np
 from scipy.linalg import solve
 from scipy.fft import dstn, idstn
@@ -20,18 +15,23 @@ class PoissonSpectral2D:
         d = params['dominio']
 
         metodo = params.get('metodo', 'fourier_dst')
+        cfg = params['nao_linearidade']
 
-        cfg = params.get('nao_linearidade', {})
+        metodo_iterativo = cfg['metodo_iterativo']
 
-        lam = float(cfg.get('lambda', 0.0))
-        max_iteracoes = int(cfg.get('max_iteracoes', 50))
-        tolerancia = float(cfg.get('tolerancia', 1e-8))
+        lam = float(cfg['lambda'])
+        max_iteracoes = int(cfg['max_iteracoes'])
+        tolerancia = float(cfg['tolerancia'])
+        relaxacao = float(cfg['relaxacao'])
 
         Lx = d['xmax'] - d['xmin']
         Ly = d['ymax'] - d['ymin']
 
         if metodo != 'fourier_dst':
             raise ValueError("Método espectral inválido.")
+
+        if metodo_iterativo not in ('picard', 'newton_raphson'):
+            raise ValueError("Método iterativo inválido.")
 
         if N < 2 or Lx <= 0 or Ly <= 0:
             raise ValueError("Malha ou domínio inválido.")
@@ -46,12 +46,18 @@ class PoissonSpectral2D:
         ):
             raise ValueError("Parâmetros de convergência inválidos.")
 
+        if metodo_iterativo == 'picard':
+            if not np.isfinite(relaxacao) or not 0 < relaxacao <= 1:
+                raise ValueError("Fator de relaxação inválido.")
+
         chave = (
             N,
             d['xmin'],
             d['xmax'],
             d['ymin'],
-            d['ymax']
+            d['ymax'],
+            metodo_iterativo,
+            lam > 0
         )
 
         if self.cache is None or self.cache['chave'] != chave:
@@ -74,12 +80,16 @@ class PoissonSpectral2D:
             D2x = -(S * kx**2) @ S.T
             D2y = -(S * ky**2) @ S.T
 
-            I = np.eye(N - 1)
+            A = None
 
-            A = (
-                np.kron(I, D2x)
-                + np.kron(D2y, I)
-            )
+            if lam > 0 and metodo_iterativo == 'newton_raphson':
+
+                I = np.eye(N - 1)
+
+                A = (
+                    np.kron(I, D2x)
+                    + np.kron(D2y, I)
+                )
 
             autovalores = (
                 kx[:, None]**2
@@ -120,6 +130,8 @@ class PoissonSpectral2D:
 
             print(
                 f"Método espectral Fourier DST | "
+                f"Método iterativo = {metodo_iterativo if lam > 0 else 'linear'} | "
+                f"Lambda = {lam:.2e} | "
                 f"N = {N} | "
                 f"Pontos = {(N + 1)**2} | "
                 f"dx = {Lx / N:.4f} | "
@@ -183,9 +195,6 @@ class PoissonSpectral2D:
             norm='ortho'
         )
 
-        phi_flat = phi_int.ravel(order="F")
-        rhs = -rho_int.ravel(order="F")
-
         iteracoes = 0
         convergiu = True
 
@@ -195,41 +204,85 @@ class PoissonSpectral2D:
 
             for k in range(max_iteracoes + 1):
 
-                F = A @ phi_flat - lam * phi_flat**3 - rhs
+                F = (
+                    D2x @ phi_int
+                    + phi_int @ D2y.T
+                    - lam * phi_int**3
+                    + rho_int
+                )
 
                 if not np.isfinite(F).all():
-                    raise RuntimeError("Resíduo não linear inválido.")
+                    raise RuntimeError(
+                        f"Resíduo não linear inválido: {metodo_iterativo} | "
+                        f"Iteração: {k} | "
+                        f"Lambda: {lam:.2e} | "
+                        f"Relaxação: {relaxacao:.4f} | "
+                        f"Potencial máximo: {np.max(np.abs(phi_int)):.2e}"
+                    )
 
-                if np.max(np.abs(F)) <= tolerancia:
+                residuo = np.max(np.abs(F))
+
+                if residuo <= tolerancia:
                     convergiu = True
                     break
 
                 if k == max_iteracoes:
                     break
 
-                J = A.copy()
+                if metodo_iterativo == 'newton_raphson':
 
-                J[np.diag_indices_from(J)] -= (
-                    3.0 * lam * phi_flat**2
-                )
+                    phi_flat = phi_int.ravel(order="F")
+                    F_flat = F.ravel(order="F")
 
-                delta = solve(J, -F, assume_a='sym')
+                    J = A.copy()
 
-                phi_flat += delta
+                    J[np.diag_indices_from(J)] -= (
+                        3.0 * lam * phi_flat**2
+                    )
+
+                    delta = solve(
+                        J,
+                        -F_flat,
+                        assume_a='sym'
+                    )
+
+                    phi_int = (
+                        phi_flat + delta
+                    ).reshape(
+                        (N - 1, N - 1),
+                        order="F"
+                    )
+
+                elif metodo_iterativo == 'picard':
+
+                    rhs = rho_int - lam * phi_int**3
+
+                    rhs_hat = dstn(
+                        rhs,
+                        type=1,
+                        norm='ortho'
+                    )
+
+                    phi_novo = idstn(
+                        rhs_hat / autovalores,
+                        type=1,
+                        norm='ortho'
+                    )
+
+                    phi_int = (
+                        (1.0 - relaxacao) * phi_int
+                        + relaxacao * phi_novo
+                    )
+
                 iteracoes += 1
 
             if not convergiu:
                 raise RuntimeError(
-                    f"Newton-Raphson não convergiu após "
+                    f"{metodo_iterativo} não convergiu após "
                     f"{max_iteracoes} iterações. "
                     f"Lambda = {lam:.2e} | "
-                    f"Resíduo = {np.max(np.abs(F)):.2e}"
+                    f"Resíduo = {residuo:.2e}"
                 )
-
-        phi_int = phi_flat.reshape(
-            (N - 1, N - 1),
-            order="F"
-        )
 
         phi = np.zeros_like(rho)
         phi[1:-1, 1:-1] = phi_int
@@ -280,6 +333,8 @@ class PoissonSpectral2D:
             erro_contorno=erro_contorno,
 
             lambda_nao_linear=lam,
+            metodo_iterativo=metodo_iterativo,
+            relaxacao=relaxacao,
             iteracoes=iteracoes,
             convergiu=convergiu,
         )

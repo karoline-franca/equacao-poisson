@@ -16,6 +16,15 @@ class PoissonEletrostatico:
         dominio = params['dominio']
         metodo = params.get('metodo', 'fourier_dst')
 
+        cfg = params['nao_linearidade']
+
+        metodo_iterativo = cfg['metodo_iterativo']
+        lam = float(cfg['lambda'])
+        relaxacao = float(cfg['relaxacao'])
+
+        if metodo_iterativo not in ('picard', 'newton_raphson'):
+            raise ValueError(f"Método iterativo inválido: {metodo_iterativo}")
+
         dx = (dominio['xmax'] - dominio['xmin']) / N
         dy = (dominio['ymax'] - dominio['ymin']) / N
 
@@ -43,10 +52,6 @@ class PoissonEletrostatico:
             'erro_contorno_absoluto', 1e-6
         )
 
-        lam = float(
-            params.get('nao_linearidade', {}).get('lambda', 0.0)
-        )
-
         eps = 1e-12
 
         potenciais = []
@@ -60,7 +65,7 @@ class PoissonEletrostatico:
             tqdm(
                 zip(densidade_carga, condicao_contorno),
                 total=n_cargas,
-                desc="Simulações espectrais Fourier",
+                desc=f"Simulações Fourier | {metodo_iterativo if lam > 0 else 'linear'}",
                 unit="sim",
                 ncols=100
             )
@@ -212,6 +217,8 @@ class PoissonEletrostatico:
                 'funcional_energia': float(funcional_energia),
 
                 'lambda_nao_linear': lam,
+                'metodo_iterativo': metodo_iterativo,
+                'relaxacao': relaxacao,
                 'termo_cubico_maximo': float(termo_cubico_max),
                 'iteracoes': int(iteracoes),
                 'convergiu': bool(convergiu),
@@ -232,6 +239,7 @@ class PoissonEletrostatico:
             if not solucao_valida:
                 tqdm.write(
                     f"[AVISO] Carga {i} | "
+                    f"Método: {metodo_iterativo} | "
                     f"Iterações: {iteracoes} | "
                     f"Resíduo relativo: {residuo_relativo:.2e} | "
                     f"Erro contorno: {erro_contorno:.2e}"
@@ -246,11 +254,16 @@ class PoissonEletrostatico:
         ])
 
         print(f"\nMétodo espectral: {metodo}")
+        print(f"Método iterativo: {metodo_iterativo if lam > 0 else 'Não utilizado'}")
         print(f"Grau espectral: {N}")
         print(f"Dispositivo: {self.device}")
         print(f"Espaçamento dx: {dx:.4f}")
         print(f"Espaçamento dy: {dy:.4f}")
         print(f"Lambda: {lam:.2e}")
+
+        if lam > 0 and metodo_iterativo == 'picard':
+            print(f"Fator de relaxação: {relaxacao:.4f}")
+
         print(f"Total de distribuições: {n_cargas}")
         print(f"Média de iterações: {media_iteracoes:.2f}")
         print(f"Soluções válidas: {n_validas}")
@@ -276,6 +289,8 @@ class PoissonEletrostatico:
             'dy': dy,
 
             'lambda_nao_linear': lam,
+            'metodo_iterativo': metodo_iterativo,
+            'relaxacao': relaxacao,
             'media_iteracoes': float(media_iteracoes),
 
             'n_cargas': n_cargas,

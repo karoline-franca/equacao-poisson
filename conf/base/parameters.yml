@@ -54,10 +54,12 @@ solver:
     ymin: -80.0
     ymax: 80.0
 
-  nao_linearidade:
-    lambda: 1.0e-1
-    max_iteracoes: 50
-    tolerancia: 1.0e-8
+nao_linearidade:
+  metodo_iterativo: newton_raphson # picard, newton_raphson
+  lambda: 1.0e-6
+  max_iteracoes: 500
+  tolerancia: 1.0e-8
+  relaxacao: 0.1
 
 validacao_fisica:
   tolerancias:
