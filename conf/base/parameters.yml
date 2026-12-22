@@ -30,12 +30,12 @@ densidade_carga:
     n_componentes_max: 4
 
   configuracoes:
-    monopolar_positiva: 0.20
-    monopolar_negativa: 0.20
-    dipolar: 0.20
-    multipolar_neutra: 0.10
-    sinais_mistos_nao_neutra: 0.25
-    carga_nula: 0.05
+    monopolar_positiva: 0.17
+    monopolar_negativa: 0.17
+    dipolar: 0.17
+    multipolar_neutra: 0.17
+    sinais_mistos_nao_neutra: 0.16
+    carga_nula: 0.16
 
   neutralidade:
     tolerancia_carga_relativa: 0.05
@@ -57,23 +57,23 @@ solver:
 
   nao_linearidade:
     metodo_iterativo: picard # newton_raphson, picard
-    lambda: 0.0
+    lambda: 1.0e-6
     max_iteracoes: 500
     tolerancia: 1.0e-8
     relaxacao: 0.1
 
   acoplamento:
-    alpha: 0.0
+    alpha: 1.0e-6
 
 validacao_fisica:
   tolerancias:
     residuo_poisson_relativo: 0.01
     erro_contorno_absoluto: 0.000001
 
-seed: 42
+seed: 37
 
 mlp:
-  hidden_dims: [128, 256, 128]
+  hidden_dims: [768, 768, 768, 768, 768, 768]
   activation: "tanh"
 
   batch_size: 32
